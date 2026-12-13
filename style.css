@@ -27,7 +27,7 @@ a { color: var(--accent); }
 /* a colour for each playlist, used when it has no cover and for the fade behind its name */
 .c0 { --c: #0c6b5c; } .c1 { --c: #3d42b5; } .c2 { --c: #8c2a6b; } .c3 { --c: #115f8a; }
 .c4 { --c: #6535a6; } .c5 { --c: #376b1c; } .c6 { --c: #94304b; } .c7 { --c: #3c5268; }
-.pl::before, .cover { background: var(--img, linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c), #000 50%))) center / contain no-repeat; }
+.pl::before, .cover { background: var(--img, linear-gradient(135deg, color-mix(in srgb, var(--c), #fff 38%), var(--c))) center / contain no-repeat; }
 
 .logo { display: flex; align-items: end; gap: 3px; font-weight: 800; font-size: 21px; line-height: 21px; letter-spacing: -.03em; }
 .logo i { width: 6px; height: 21px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 14px var(--glow); }
@@ -101,9 +101,10 @@ kbd { font: inherit; font-weight: 600; color: #d0d0d0; border-radius: 4px; paddi
 .cover { flex: none; width: 64px; height: 64px; border-radius: 5px; box-shadow: 0 6px 22px #0007; }
 .head { min-width: 0; flex: 1; }
 .col h2 { font-size: 18px; font-weight: 800; line-height: 1.18; letter-spacing: -.015em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.col header p { display: flex; align-items: center; gap: 7px; margin-top: 6px; height: 20px; font-size: 13px; color: #ffffffc4; white-space: nowrap; overflow: hidden; }
+.col header p { display: flex; align-items: center; gap: 7px; margin-top: 4px; height: 26px; font-size: 13px; color: #ffffffc4; white-space: nowrap; overflow: hidden; }
 .num { background: #fff; }
 .here, .here:hover:not(:disabled) { min-height: 0; padding: 0; background: none; color: #ffffffa6; font-size: 12px; opacity: 1; }
+.here:disabled { opacity: 1; }
 .here.take, .here.take:hover:not(:disabled) { padding: 2px 9px; box-shadow: inset 0 0 0 1px #b6ff3b99; color: var(--accent); font-weight: 700; }
 .here.take:hover:not(:disabled) { background: var(--accent); color: #000; }
 .here.yes, .here.yes:hover { padding: 2px 8px; border-radius: 99px; background: var(--accent); color: #000; font-weight: 700; font-size: 12px; }
@@ -212,7 +213,7 @@ dialog .actions, dialog .fine { margin-top: 12px; }
 .pick.has em { color: var(--accent); box-shadow: none; padding-right: 4px; }
 .pick.new .cover { display: grid; place-items: center; background: #b6ff3b1f; color: var(--accent); font-size: 24px; font-weight: 500; } .pick.new b { color: var(--accent); }
 #sendDlg footer { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-top: 1px solid #ffffff14; }
-#sendRemove { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 6px 0; background: none !important; color: var(--bad); }
+#sendRemove { min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; padding: 6px 0; background: none !important; color: var(--bad); }
 #sendRemove:hover { text-decoration: underline; } #openSong { margin-left: auto; flex: none; font-size: 14px; color: var(--soft); } #sendDone { flex: none; }
 #toast { position: fixed; left: 50%; bottom: 104px; translate: -50%; width: max-content; max-width: min(520px, calc(100vw - 32px)); display: flex; align-items: center; gap: 16px; background: #eef4ef; color: #0b0e0c; padding: 10px 18px; border-radius: 12px; animation: rise .3s var(--ease); font-weight: 600; z-index: 9; box-shadow: 0 10px 40px #000a; }
 
