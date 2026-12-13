@@ -5,11 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sideshelf: sort your playlists side by side</title>
 <meta name="description" content="See your Spotify playlists side by side and drag songs to where they belong.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='13' width='7' height='15' rx='2' fill='%23ff6b57'/%3E%3Crect x='12' y='4' width='7' height='24' rx='2' fill='%23ffb938'/%3E%3Crect x='22' y='9' width='7' height='19' rx='2' fill='%238b7bff'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#070908">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0e0c'/%3E%3Cg fill='%23b6ff3b'%3E%3Crect x='6' y='7' width='5' height='18' rx='1.5'/%3E%3Crect x='12.500' y='12' width='5' height='13' rx='1.5' opacity='.6'/%3E%3Crect x='20' y='7' width='5' height='18' rx='1.5' transform='rotate(-14 22.500 25)'/%3E%3C/g%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://api.spotify.com" crossorigin>
+<link rel="preconnect" href="https://sdk.scdn.co">
+<link rel="preconnect" href="https://open.spotify.com">
+<link rel="preconnect" href="https://i.scdn.co">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..900&display=swap">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 
@@ -89,10 +94,21 @@
 </div>
 
 <dialog id="sendDlg" aria-labelledby="sendTitle">
-  <h2 id="sendTitle"></h2>
-  <input id="sendFind" type="search" placeholder="Find a playlist" aria-label="Find a playlist">
+  <header>
+    <div id="sendArt" class="art"></div>
+    <div class="txt"><h2 id="sendTitle"></h2><span id="sendBy"></span></div>
+    <button id="sendClose" aria-label="Close">×</button>
+  </header>
+  <div class="sendTop">
+    <div class="switch" role="group" aria-label="Move or copy"><button id="sendMove">Move</button><button id="sendCopy">Copy</button></div>
+    <input id="sendFind" type="search" placeholder="Find a playlist" aria-label="Find a playlist">
+  </div>
   <ul id="sendList"></ul>
-  <form method="dialog"><button>Cancel</button> <a id="openSong" target="_blank" rel="noopener">Open in Spotify</a></form>
+  <footer>
+    <button id="sendRemove"></button>
+    <a id="openSong" target="_blank" rel="noopener">Open in Spotify</a>
+    <button id="sendDone" class="primary">Done</button>
+  </footer>
 </dialog>
 
 <dialog id="nameDlg" aria-labelledby="nameTitle">
@@ -107,6 +123,6 @@
 
 <div id="toast" role="alert" hidden></div>
 <script src="config.js?v=5"></script>
-<script type="module" src="app.js?v=7"></script>
+<script type="module" src="app.js?v=8"></script>
 </body>
 </html>

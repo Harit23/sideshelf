@@ -1,6 +1,6 @@
-import * as spotify from './spotify.js?v=5';
-import { demoApi } from './demo.js?v=5';
-import * as player from './player.js?v=5';
+import * as spotify from './spotify.js?v=8';
+import { demoApi } from './demo.js?v=8';
+import * as player from './player.js?v=8';
 
 const $ = id => document.getElementById(id);
 const h = (tag, props = {}, ...kids) => {
@@ -42,20 +42,24 @@ async function saveFailed(e) {
 }
 const setStatus = t => { $('status').textContent = t; };
 let toastTimer;
-function toast(text) {
-  $('toast').textContent = text; $('toast').hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6000);
+function toast(text, canUndo) {
+  (document.querySelector('dialog[open]') || document.body).append($('toast'));      // stay above an open box
+  $('toast').replaceChildren(text, ...(canUndo ? [h('button', { textContent: 'Undo', onclick: undo })] : [])); $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
 }
 
 /* ---------- loading ---------- */
+async function allPages(path, size) {
+  const get = offset => api('GET', `${path}${path.includes('?') ? '&' : '?'}limit=${size}&offset=${offset}`);
+  const first = await get(0), pages = [first.items], offsets = [];
+  for (let o = size; o < first.total; o += size) offsets.push(o);
+  await Promise.all([1, 2, 3, 4].map(async () => { while (offsets.length) { const o = offsets.shift(); pages[o / size] = (await get(o)).items; } }));
+  return pages.flat();
+}
 async function loadPlaylists() {
-  const all = [];
-  for (let offset = 0; ; offset += 50) {
-    const page = await api('GET', `/me/playlists?limit=50&offset=${offset}`);
-    all.push(...page.items.filter(Boolean));
-    if (offset + 50 >= page.total) break;
-  }
-  playlists = all.map(toPlaylist);
+  const [user, all] = await Promise.all([api('GET', '/me'), allPages('/me/playlists', 50)]);
+  me = user;
+  playlists = all.filter(Boolean).map(toPlaylist);
 }
 const toPlaylist = (p, i) => ({
   id: p.id, name: p.name || 'Untitled', total: (p.items || p.tracks)?.total ?? 0, owner: p.owner?.display_name || 'someone else',
@@ -78,7 +82,7 @@ async function toneOf(url) {
     x += Math.cos(hue) * span; y += Math.sin(hue) * span; sum += span;
   }
   const vivid = total / 576;
-  return `hsl(${Math.round(Math.atan2(y, x) * 180 / Math.PI)} ${sum ? Math.round(Math.min(55, 12 + vivid * 60)) : 0}% 31%)`;
+  return `hsl(${Math.round(Math.atan2(y, x) * 180 / Math.PI)} ${sum ? Math.round(Math.min(55, 12 + vivid * 60)) : 0}% 25%)`;
 }
 function paint(el, p) {
   if (!p.img) return;
@@ -87,15 +91,17 @@ function paint(el, p) {
 }
 const setCover = (el, p) => { if (p.img) el.style.setProperty('--img', `url(${JSON.stringify(p.img)})`); return el; };
 // A steady made-up colour for songs that have no cover picture.
-const tint = s => { let n = 0; for (const c of s) n = (n * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg, hsl(${n} 55% 52%), hsl(${n + 50} 60% 26%))`; };
+const tint = s => { let n = 0; for (const c of s) n = (n * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg, hsl(${n} 60% 50%), hsl(${n + 50} 65% 24%))`; };
 function toTrack({ item, is_local }) {
   const images = item?.album?.images || item?.images || item?.show?.images || [];
+  const name = item?.name || 'Unavailable song', by = item?.artists?.map(a => a.name).join(', ') || item?.show?.name || '';
   return {
-    key: nextKey++, uri: item?.uri, name: item?.name || 'Unavailable song',
-    by: item?.artists?.map(a => a.name).join(', ') || item?.show?.name || '', ms: item?.duration_ms || 0,
+    key: nextKey++, uri: item?.uri, name, by, ms: item?.duration_ms || 0,
+    find: (name + ' ' + by).toLowerCase(), same: by && (name + '|' + by.split(', ')[0]).toLowerCase(),
     img: images.at(-1)?.url, fixed: !item?.uri || is_local,   // Spotify's API can't add local files
   };
 }
+const FIELDS = encodeURIComponent('total,items(is_local,item(uri,name,duration_ms,artists(name),album(images),images,show(name,images)))');
 const loading = new Map();
 function ensureLoaded(id) {
   if (tracks.has(id)) return Promise.resolve(true);
@@ -105,12 +111,7 @@ function ensureLoaded(id) {
   const job = (async () => {
     try {
       await chain;                                   // let earlier changes land first
-      const list = [];
-      for (let offset = 0; ; offset += 100) {
-        const page = await api('GET', `/playlists/${id}/items?limit=100&offset=${offset}&additional_types=track,episode`);
-        list.push(...page.items.map(toTrack));
-        if (offset + 100 >= page.total) break;
-      }
+      const list = (await allPages(`/playlists/${id}/items?additional_types=track,episode&fields=${FIELDS}`, 100)).map(toTrack);
       if (gen !== generation) return false;
       tracks.set(id, list); pl(id).total = list.length;
       return true;
@@ -196,7 +197,7 @@ async function transfer(from, keys, to, at, copy = copyMode) {
   }
   const what = picked.length === 1 ? picked[0].name : count(picked.length);
   toast(!to ? `Removed ${what}.` : !addUris.length ? `Already in ${pl(to).name}, so removed from ${pl(from).name}.`
-    : `${taking ? 'Moved' : 'Copied'} ${what} to ${pl(to).name}.`);
+    : `${taking ? 'Moved' : 'Copied'} ${what} to ${pl(to).name}.`, true);
   render(); reveal();
 }
 
@@ -229,6 +230,7 @@ function reorder(id, picked, at) {
 function undo() {
   const step = undoStack.pop();
   if (!step) return;
+  if ($('sendDlg').open) $('sendDlg').close();
   step(); sel = { pid: null, keys: new Set(), anchor: null };
   toast('Undone.'); render();
 }
@@ -255,7 +257,7 @@ async function sendTo(target, from, keys, at, copy) {
 
 /* ---------- is the chosen song in the other open playlists? ---------- */
 // The same song can have several Spotify addresses (single, album), so title + main artist counts too.
-const sameSong = (a, b) => (a.uri && a.uri === b.uri) || (!!a.by && a.name.toLowerCase() === b.name.toLowerCase() && a.by.split(', ')[0].toLowerCase() === b.by.split(', ')[0].toLowerCase());
+const sameSong = (a, b) => (a.uri && a.uri === b.uri) || (!!a.same && a.same === b.same);
 const chosen = () => (sel.keys.size === 1 && tracks.get(sel.pid)?.find(t => sel.keys.has(t.key))) || null;
 let lastChosen = null;
 function scrollToTwins() {
@@ -264,14 +266,18 @@ function scrollToTwins() {
   lastChosen = t?.key;
   document.querySelectorAll('.songs').forEach(box => {
     const row = box.querySelector('.song.twin');
-    if (row) box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
+    if (!row) return;
+    const gap = row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
+    box.scrollBy({ top: gap, behavior: Math.abs(gap) < 1500 ? 'smooth' : 'instant' });
   });
 }
 
 /* ---------- drawing ---------- */
+let drawnList = '';
 function render() {
   const find = $('findPlaylist').value.toLowerCase();
-  $('playlists').replaceChildren(...playlists.filter(p => p.name.toLowerCase().includes(find)).map(p => playlistButton(p)));
+  const listKey = JSON.stringify([find, open, playlists.map(p => [p.id, p.total])]);
+  if (listKey !== drawnList) { drawnList = listKey; $('playlists').replaceChildren(...playlists.filter(p => p.name.toLowerCase().includes(find)).map(p => playlistButton(p))); }
   $('undo').disabled = !undoStack.length;
   $('modeMove').setAttribute('aria-pressed', !copyMode); $('modeCopy').setAttribute('aria-pressed', copyMode);
 
@@ -305,41 +311,63 @@ function column(id) {
   tools.append(iconIn(h('button', { data: { act: 'close' } }), 'close', `Close ${p.name}`));
   const col = setCover(h('article', { className: `col c${p.color}`, data: { id, drop: id } },
     h('header', {}, h('div', { className: 'cover' }), h('div', { className: 'head' }, h('h2', { textContent: p.name, title: p.name }),
-      h('p', {}, h('span', { className: 'num' }), h('span', { className: 'count' }), h('span', { className: 'here' }))), tools),
+      h('p', {}, h('span', { className: 'num' }), h('span', { className: 'count' }), h('button', { className: 'here', data: { act: 'take' } }))), tools),
     h('div', { className: 'songs' })), p);
   paint(col, p);
   return col;
 }
+function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 function fill(col, i) {
-  const id = col.dataset.id, p = pl(id), box = col.querySelector('.songs'), top = box.scrollTop;
-  col.querySelector('.num').textContent = i + 1;
-  col.querySelector('.count').textContent = count(p.total);
-  const list = tracks.get(id), q = filter, t = sel.pid !== id && chosen(), here = col.querySelector('.here');
-  const has = t && list?.some(x => sameSong(t, x));
-  here.textContent = !t || !list ? (p.writable ? '' : 'Copy only') : has ? '✓ In here' : 'Not in here';
-  here.classList.toggle('yes', !!has);
-  here.title = p.writable ? '' : `This playlist belongs to ${p.owner}. You can copy songs out of it.`;
+  const id = col.dataset.id, p = pl(id), box = col.querySelector('.songs'), here = col.querySelector('.here'), list = tracks.get(id);
+  setText(col.querySelector('.num'), String(i + 1)); setText(col.querySelector('.count'), count(p.total));
+
+  // With a song chosen, every other column says whether it has it, or offers to take it.
+  const other = list && sel.pid && sel.pid !== id, t = other && chosen(), n = other ? sel.keys.size : 0;
+  const has = !!t && list.some(x => sameSong(t, x)), takes = n > 0 && !has && p.writable && !t?.fixed;
+  const verb = copyMode || !pl(sel.pid)?.writable ? 'Copy' : 'Move';
+  setText(here, has ? '✓ In here' : takes ? `+ ${verb} ${n > 1 ? n + ' ' : ''}here` : p.writable ? '' : 'Copy only');
+  here.className = 'here' + (has ? ' yes' : takes ? ' take' : '');
+  here.disabled = !takes;
+  here.title = has ? 'This playlist already has the song' : takes ? `${verb} to ${p.name} (press ${i + 1})` : p.writable ? '' : `This playlist belongs to ${p.owner}. You can copy songs out of it.`;
+
   if (!list) {
-    if (!failed.has(id)) return box.replaceChildren(...Array.from({ length: 8 }, () => h('div', { className: 'wait' })));
+    box.list = null;
+    if (!failed.has(id)) return box.querySelector('.wait') || box.replaceChildren(...Array.from({ length: 8 }, () => h('div', { className: 'wait' })));
     const msg = h('div', { className: 'msg' }, failed.get(id));
     msg.append(h('br'), h('button', { textContent: 'Try again', data: { act: 'retry' } }));
     return box.replaceChildren(msg);
   }
-  const shown = q ? list.filter(t => (t.name + ' ' + t.by).toLowerCase().includes(q)) : list;
-  box.replaceChildren(...(shown.length ? shown.map(x => songRow(id, x, has && sameSong(t, x))) : [h('div', { className: 'msg', textContent: q ? 'No songs match.' : 'Empty. Drop songs here.' })]));
-  box.scrollTop = top;
+  if (box.list !== list || box.filter !== filter) {
+    const old = box.rows || new Map(), rows = new Map();
+    const shown = filter ? list.filter(x => x.find.includes(filter)) : list;
+    for (const x of shown) rows.set(x.key, old.get(x.key) || songRow(x));
+    for (const el of [...box.children]) if (rows.get(+el.dataset.key) !== el) el.remove();
+    let next = box.firstChild;
+    for (const row of rows.values()) row === next ? next = next.nextSibling : box.insertBefore(row, next);
+    if (!rows.size) box.append(h('div', { className: 'msg', textContent: filter ? 'No songs match.' : 'Empty. Drop songs here.' }));
+    Object.assign(box, { list, filter, rows });
+  }
+  for (const [key, row] of box.rows) {
+    const c = row.classList;
+    c.toggle('sel', sel.pid === id && sel.keys.has(key));
+    c.toggle('twin', has && sameSong(t, row.track));
+    c.toggle('now', !!now && now === row.track.uri);
+    if (fresh.has(key)) { c.add('fresh'); setTimeout(() => c.remove('fresh'), 1500); }
+  }
 }
-function songRow(pid, t, twin) {
-  const playing = now && now === t.uri;
-  const art = h('div', { className: 'art' });
-  if (t.img) art.append(h('img', { src: t.img, alt: '', loading: 'lazy', draggable: false }));
+const rowShape = document.createElement('template');
+rowShape.innerHTML = `<div class="song"><div class="art"></div><div class="txt"><b></b><span></span></div><time></time><div class="acts">
+  <button class="play" tabindex="-1" data-act="play" title="Play"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ICON.play}"/></svg></button>
+  <button data-act="send" title="Send to a playlist"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ICON.more}"/></svg></button></div></div>`;
+function songRow(t) {
+  const row = rowShape.content.firstChild.cloneNode(true), [art, txt, time, acts] = row.children;
+  row.track = t; row.dataset.key = t.key; row.draggable = !t.fixed; row.classList.toggle('off', t.fixed);
+  if (t.img) art.append(h('img', { alt: '', loading: 'lazy', decoding: 'async', draggable: false, src: t.img }));
   else art.style.background = tint(t.name);
-  const acts = h('div', { className: 'acts' },
-    iconIn(h('button', { className: 'play', tabIndex: -1, data: { act: 'play' } }), 'play', `Play ${t.name}`),
-    iconIn(h('button', { data: { act: 'send' } }), 'more', `Send ${t.name} to a playlist`));
-  const on = sel.pid === pid && sel.keys.has(t.key);
-  return h('div', { className: 'song' + (on ? ' sel' : '') + (twin ? ' twin' : '') + (fresh.has(t.key) ? ' fresh' : '') + (t.fixed ? ' off' : '') + (playing ? ' now' : ''), draggable: !t.fixed, data: { key: t.key } },
-    art, h('div', { className: 'txt' }, h('b', { textContent: t.name, title: t.name }), h('span', { textContent: t.by })), h('time', { textContent: clock(t.ms) }), acts);
+  txt.firstChild.textContent = txt.firstChild.title = t.name; txt.lastChild.textContent = t.by;
+  time.textContent = clock(t.ms);
+  acts.children[0].setAttribute('aria-label', `Play ${t.name}`); acts.children[1].setAttribute('aria-label', `Send ${t.name} to a playlist`);
+  return row;
 }
 function select(pid, keys, anchor = keys[0]) { sel = { pid, keys: new Set(keys), anchor }; }
 const reveal = () => document.querySelector('.song.sel')?.scrollIntoView({ block: 'nearest' });
@@ -372,6 +400,7 @@ function drawPlayer(before) {
     if (same && same.uri !== before?.uri) select(playing, [same.key]);
     render(); if (same) reveal();
   }
+  $('toggle').classList.toggle('busy', s.loading);
   $('toggle').querySelector('path').setAttribute('d', s.paused ? PLAY : PAUSE);
   $('toggle').setAttribute('aria-label', s.paused ? 'Play' : 'Pause');
   $('shuffle').setAttribute('aria-pressed', s.shuffle); $('repeat').setAttribute('aria-pressed', s.repeat);
@@ -400,6 +429,13 @@ const at = el => { const row = el.closest('.song'), pid = el.closest('.col')?.da
 const trackBy = (pid, key) => tracks.get(pid)?.find(t => t.key === key);
 const visible = pid => [...document.querySelectorAll(`.col[data-id="${CSS.escape(pid)}"] .song`)].map(r => +r.dataset.key);
 
+$('board').addEventListener('contextmenu', e => {             // right-click a song to send it somewhere
+  const { row, pid, key } = at(e.target);
+  if (!row) return;
+  e.preventDefault();
+  if (sel.pid !== pid || !sel.keys.has(key)) select(pid, [key]);
+  render(); openSend();
+});
 $('board').addEventListener('dblclick', e => {
   const { row, pid, key } = at(e.target);
   if (row && !e.target.closest('button')) { select(pid, [key]); play(trackBy(pid, key)); }
@@ -407,6 +443,7 @@ $('board').addEventListener('dblclick', e => {
 $('board').addEventListener('click', e => {
   const { row, pid, key } = at(e.target), act = e.target.closest('[data-act]')?.dataset.act;
   if (act === 'close') { open = open.filter(x => x !== pid); if (sel.pid === pid) select(null, []); remember(); return render(); }
+  if (act === 'take') return transfer(sel.pid, new Set(sel.keys), pid);
   if (act === 'retry') { const p = ensureLoaded(pid); render(); return p; }
   if (!row) return;
   if (act === 'play') { select(pid, [key]); render(); return play(trackBy(pid, key)); }
@@ -495,27 +532,58 @@ const endDrag = () => { drag = null; document.body.classList.remove('dragging');
 document.addEventListener('dragend', endDrag);
 
 /* ---------- "send to" list: works on phones and without a mouse ---------- */
+let sendCopies = false;
+const sending = new Set();                               // playlists being added to right now
+const pickedSongs = () => (tracks.get(sel.pid) || []).filter(t => sel.keys.has(t.key) && !t.fixed);
 function openSend() {
-  const picked = tracks.get(sel.pid).filter(t => sel.keys.has(t.key));
-  $('sendTitle').textContent = `${copyMode || !pl(sel.pid).writable ? 'Copy' : 'Move'} ${picked.length === 1 ? picked[0].name : count(picked.length)} to`;
-  const link = picked.length === 1 && /^spotify:(track|episode):(\w+)$/.exec(picked[0].uri);
+  const songs = pickedSongs(), t = songs[0], from = pl(sel.pid);
+  if (!t) return toast("Spotify doesn't let apps move local or unavailable songs.");
+  sendCopies = copyMode || !from.writable;
+  $('sendTitle').textContent = songs.length === 1 ? t.name : count(songs.length);
+  $('sendBy').textContent = songs.length === 1 ? t.by : `From ${from.name}`;
+  $('sendArt').style.background = t.img ? '' : tint(t.name);
+  $('sendArt').replaceChildren(...(t.img ? [h('img', { src: t.img, alt: '' })] : []));
+  const link = songs.length === 1 && /^spotify:(track|episode):(\w+)$/.exec(t.uri);
   $('openSong').hidden = !link;
   if (link) $('openSong').href = `https://open.spotify.com/${link[1]}/${link[2]}`;
-  $('sendFind').value = ''; fillSend(); $('sendDlg').showModal();
+  $('sendRemove').hidden = !from.writable; $('sendRemove').textContent = `Remove from ${from.name}`;
+  $('sendMove').disabled = !from.writable;
+  $('sendFind').value = ''; fillSend(); $('sendList').scrollTop = 0; $('sendDlg').showModal();
 }
 function fillSend() {
-  const q = $('sendFind').value.toLowerCase(), rank = p => (open.indexOf(p.id) + 1) || 99;
-  const extra = (id, text) => h('li', {}, h('button', { className: 'pl', textContent: text, data: { id, n: id === 'new' ? '+' : '–' } }));
+  const q = $('sendFind').value.trim().toLowerCase(), rank = p => (open.indexOf(p.id) + 1) || 99, songs = pickedSongs();
+  $('sendMove').setAttribute('aria-pressed', !sendCopies); $('sendCopy').setAttribute('aria-pressed', sendCopies);
+  const row = p => {
+    const n = open.indexOf(p.id) + 1, list = tracks.get(p.id), has = list && songs.every(t => list.some(x => sameSong(t, x)));
+    const mark = sending.has(p.id) ? 'Adding…' : has ? '✓ In here' : sendCopies ? '+ Copy' : 'Move';
+    return h('li', {}, setCover(h('button', { className: `pick c${p.color}${has ? ' has' : ''}`, disabled: sending.has(p.id), data: { id: p.id } },
+      h('div', { className: 'cover' }), h('div', { className: 'txt' }, h('b', { textContent: p.name }), h('span', { textContent: count(p.total) + (n ? ` · Open as ${n}` : '') })),
+      h('em', { textContent: mark })), p));
+  };
+  const top = $('sendList').scrollTop;
   $('sendList').replaceChildren(
-    ...playlists.filter(p => p.writable && p.id !== sel.pid && p.name.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b)).map(playlistButton),
-    extra('new', 'New playlist'), ...(pl(sel.pid).writable ? [extra('bin', 'Remove from this playlist')] : []));
+    h('li', {}, h('button', { className: 'pick new', data: { id: 'new' } }, h('div', { className: 'cover', textContent: '+' }), h('div', { className: 'txt' }, h('b', { textContent: 'New playlist' })))),
+    ...playlists.filter(p => p.writable && p.id !== sel.pid && p.name.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b)).map(row));
+  $('sendList').scrollTop = top;
+}
+async function pick(id) {
+  const from = sel.pid, keys = new Set(sel.keys);
+  if (id === 'new' || !sendCopies) { $('sendDlg').close(); return sendTo(id, from, keys, undefined, sendCopies); }
+  sending.add(id); fillSend();                           // copying keeps the box open, to add to several
+  try { await transfer(from, keys, id, undefined, true); } finally { sending.delete(id); fillSend(); }
 }
 $('sendFind').oninput = fillSend;
-$('sendList').addEventListener('click', e => {
-  const id = e.target.closest('.pl')?.dataset.id;
-  if (!id) return;
-  $('sendDlg').close(); sendTo(id, sel.pid, new Set(sel.keys));
-});
+$('sendFind').onkeydown = e => {                         // type a name, press Enter
+  const first = e.key === 'Enter' && $('sendFind').value && $('sendList').querySelectorAll('.pick')[1];
+  if (first) pick(first.dataset.id);
+};
+$('sendList').onclick = e => { const id = e.target.closest('.pick')?.dataset.id; if (id) pick(id); };
+$('sendMove').onclick = () => { sendCopies = false; fillSend(); };
+$('sendCopy').onclick = () => { sendCopies = true; fillSend(); };
+$('sendRemove').onclick = () => { $('sendDlg').close(); transfer(sel.pid, new Set(sel.keys), null); };
+$('sendClose').onclick = $('sendDone').onclick = () => $('sendDlg').close();
+$('sendDlg').onclick = e => { if (e.target === $('sendDlg')) $('sendDlg').close(); };   // click outside
+$('sendDlg').onclose = () => document.body.append($('toast'));
 
 /* ---------- buttons and start-up ---------- */
 $('modeMove').onclick = () => { copyMode = false; render(); };
@@ -553,14 +621,13 @@ async function start() {
   $('signout').textContent = demo ? 'Leave demo' : 'Sign out';
   setStatus('Loading your playlists…');
   try {
-    me = await api('GET', '/me');
     await loadPlaylists();
   } catch (e) { return showWelcome(e.message); }
   const saved = demo ? [] : JSON.parse(localStorage.getItem('sideshelf.open') || '[]').filter(pl);
   open = saved.length ? saved : playlists.slice(0, 4).map(p => p.id);
   setStatus(demo ? 'Demo: nothing is saved' : `${playlists.length} playlists`);
-  open.forEach(id => ensureLoaded(id));
   render();
+  open.forEach(id => ensureLoaded(id).then(() => player.warm(tracks.get(open[0])?.find(t => !t.fixed)?.uri)));
   if (!playerReady) { playerReady = true; player.setup({ demo, onChange: drawPlayer, onWarn: toast }); }
 }
 
