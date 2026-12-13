@@ -88,8 +88,6 @@ svg { width: 17px; height: 17px; fill: currentColor; display: block; }
 .pl span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pl i, .num { flex: none; min-width: 20px; height: 20px; padding: 0 5px; display: inline-grid; place-items: center; border-radius: 99px; background: var(--accent); color: #000; font: 800 12px/1 Figtree, sans-serif; }
 .pl small { flex: none; min-width: 26px; text-align: right; color: #8a8a8a; font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
-#newPlaylist { background: none; color: var(--soft); box-shadow: inset 0 0 0 1px #3a3a3a; }
-#newPlaylist:hover { color: #fff; box-shadow: inset 0 0 0 1px #777; background: none; }
 .keys { color: #8a8a8a; font-size: 12px; line-height: 2; padding: 4px 8px 0; }
 kbd { font: inherit; font-weight: 600; color: #d0d0d0; border-radius: 4px; padding: 2px 6px; background: var(--raised); }
 
@@ -194,16 +192,26 @@ dialog input, dialog form > button, dialog .actions button:not(.primary) { backg
 dialog::backdrop { background: #000b; }
 dialog h2 { font-size: 22px; font-weight: 800; letter-spacing: -.02em; margin-bottom: 14px; overflow-wrap: anywhere; }
 dialog .actions, dialog .fine { margin-top: 12px; }
-#sendDlg { width: min(480px, calc(100vw - 24px)); padding: 0; border-radius: 18px; box-shadow: 0 30px 90px #000, 0 0 0 1px #ffffff14; }
-#sendDlg[open] { display: flex; flex-direction: column; max-height: min(680px, calc(100dvh - 32px)); overflow: hidden; }
-#sendDlg header { display: flex; align-items: center; gap: 16px; padding: 20px 20px 16px; background: linear-gradient(#b6ff3b14, transparent); }
+.sheet { width: min(480px, calc(100vw - 24px)); padding: 0; border-radius: 18px; box-shadow: 0 30px 90px #000, 0 0 0 1px #ffffff14; }
+.sheet[open] { display: flex; flex-direction: column; max-height: min(680px, calc(100dvh - 32px)); overflow: hidden; }
+.sheet header { display: flex; align-items: center; gap: 16px; padding: 20px 20px 16px; background: linear-gradient(#b6ff3b14, transparent); }
 #sendArt { flex: none; width: 64px; height: 64px; border-radius: 6px; box-shadow: 0 8px 24px #0008; }
-#sendDlg header .txt { flex: 1; min-width: 0; }
+.sheet header .txt { flex: 1; min-width: 0; }
 #sendTitle { margin: 0 0 3px; font-size: 21px; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#sendClose { align-self: start; width: 34px; padding: 0; font-size: 22px; font-weight: 400; background: none; color: var(--soft); }
+.x { align-self: start; width: 34px; padding: 0; font-size: 22px; font-weight: 400; background: none; color: var(--soft); }
 .sendTop { display: flex; gap: 10px; padding: 0 20px 12px; } .sendTop .switch { background: #0c100e; }
 #sendFind { min-height: 40px; border-radius: 99px; padding: 6px 18px; background: #0c100e; }
-#sendList { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 8px; }
+#sendList, #mergeList { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 8px; }
+.pair { display: flex; gap: 8px; } .pair button { flex: 1; background: none; color: var(--soft); box-shadow: inset 0 0 0 1px #3a433e; padding: 6px 10px; } .pair button:hover:not(:disabled) { color: #fff; background: none; box-shadow: inset 0 0 0 1px #7d8a82; }
+#mergeDlg header { padding-bottom: 14px; } #mergeTitle { margin: 0 0 3px; } #mergeSub { white-space: normal; font-size: 14px; }
+#mergeForm { display: flex; flex-direction: column; flex: 1; min-height: 0; } #mergeFind { min-height: 40px; border-radius: 99px; padding: 6px 18px; background: #0c100e; }
+.tick { flex: none; width: 24px; height: 24px; margin-right: 6px; display: grid; place-items: center; border-radius: 7px; box-shadow: inset 0 0 0 2px #65706a; font: 800 14px/1 Figtree, sans-serif; }
+.pick.on { background: #b6ff3b12; } .pick.on .tick { background: var(--accent); color: #000; box-shadow: none; }
+.into { display: grid; gap: 8px; padding: 14px 20px; border-top: 1px solid #ffffff14; } .into label { margin: 0; }
+select { width: 100%; min-height: 42px; padding: 6px 12px; border: 1px solid transparent; border-radius: 8px; background: #2c3430; color: var(--ink); font: inherit; font-weight: 600; } select:hover { border-color: var(--line); } option, optgroup { background: #1a201d; }
+#mergeSum { flex: 1; font-size: 14px; color: var(--soft); } #mergeGo { flex: none; min-height: 42px; padding: 6px 26px; }
+#mergeLeft { overflow-y: auto; padding: 0 20px 14px; } .left { display: flex; align-items: center; gap: 14px; padding: 10px 0; } .left .cover { width: 52px; height: 52px; box-shadow: none; } .left .txt { flex: 1; min-width: 0; } .left .txt span { white-space: normal; }
+.danger { background: none; color: var(--bad); box-shadow: inset 0 0 0 1px #ff8a8080; } .danger:hover:not(:disabled) { background: var(--bad); color: #1c0503; }
 .pick { display: flex; align-items: center; gap: 14px; width: 100%; padding: 8px; border-radius: 10px; background: none; text-align: left; }
 .pick:hover:not(:disabled) { background: var(--hover); } .pick:focus-visible { outline-offset: -2px; }
 .pick .cover { width: 48px; height: 48px; box-shadow: none; } .pick .txt { flex: 1; min-width: 0; }
@@ -212,7 +220,7 @@ dialog .actions, dialog .fine { margin-top: 12px; }
 .pick:hover:not(.has) em { background: var(--accent); color: #000; box-shadow: none; }
 .pick.has em { color: var(--accent); box-shadow: none; padding-right: 4px; }
 .pick.new .cover { display: grid; place-items: center; background: #b6ff3b1f; color: var(--accent); font-size: 24px; font-weight: 500; } .pick.new b { color: var(--accent); }
-#sendDlg footer { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-top: 1px solid #ffffff14; }
+.sheet footer { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-top: 1px solid #ffffff14; }
 #sendRemove { min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; padding: 6px 0; background: none !important; color: var(--bad); }
 #sendRemove:hover { text-decoration: underline; } #openSong { margin-left: auto; flex: none; font-size: 14px; color: var(--soft); } #sendDone { flex: none; }
 #toast { position: fixed; left: 50%; bottom: 104px; translate: -50%; width: max-content; max-width: min(520px, calc(100vw - 32px)); display: flex; align-items: center; gap: 16px; background: #eef4ef; color: #0b0e0c; padding: 10px 18px; border-radius: 12px; animation: rise .3s var(--ease); font-weight: 600; z-index: 9; box-shadow: 0 10px 40px #000a; }

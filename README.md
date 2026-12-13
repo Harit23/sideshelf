@@ -36,6 +36,14 @@ Right-click a song, or press **⋯**. In Copy mode the box stays open, so you ca
 
 ![The box for sending a song to other playlists](docs/send.png)
 
+### Merge playlists
+
+Press **Merge**, choose two or more playlists, and pick where the songs should go: one of them, another playlist, or a new one. Songs they share are added only once.
+
+Afterwards you can delete the playlists you no longer need. Sideshelf first checks with Spotify that every song is in the merged playlist, and won't delete anything if one is missing. You can undo it on the spot.
+
+![Choosing two playlists to merge](docs/merge.png)
+
 ### Listen while you sort
 
 The player has shuffle, previous, next, repeat, a seek bar and volume. If you move the song that's playing, the next one starts by itself. Full songs need Spotify Premium and a desktop browser such as Chrome or Edge; otherwise Spotify's small embedded player is used.
@@ -86,6 +94,7 @@ flowchart LR
 | File | Job |
 | --- | --- |
 | `app.js` | The board: drawing, dragging, shortcuts, undo |
+| `merge.js` | Combining playlists and checking nothing is lost |
 | `player.js` | Playback and the queue |
 | `spotify.js` | Sign-in (PKCE) and Spotify requests |
 | `demo.js` | The pretend Spotify behind the demo |
@@ -101,7 +110,8 @@ Your sign-in is kept in your own browser, and your playlists go only between you
 
 - If a playlist has the same song twice, moving or removing it takes out both copies. Spotify's API works that way.
 - Playlists owned by other people can only be copied from.
-- Liked Songs and local files aren't supported.
+- Liked Songs and local files aren't supported. A playlist with local files can't be deleted from here after a merge, because those files couldn't be copied.
+- The same title by the same main artist counts as one song when merging, even if it comes from a different album.
 
 ---
 

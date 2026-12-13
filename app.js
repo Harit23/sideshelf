@@ -1,5 +1,6 @@
 import * as spotify from './spotify.js?v=8';
-import { demoApi } from './demo.js?v=8';
+import { demoApi } from './demo.js?v=10';
+import { planMerge, missingFrom } from './merge.js?v=10';
 import * as player from './player.js?v=8';
 
 const $ = id => document.getElementById(id);
@@ -63,7 +64,7 @@ async function loadPlaylists() {
 }
 const toPlaylist = (p, i) => ({
   id: p.id, name: p.name || 'Untitled', total: (p.items || p.tracks)?.total ?? 0, owner: p.owner?.display_name || 'someone else',
-  writable: p.owner?.id === me.id || p.collaborative, color: i % 8, img: p.images?.[0]?.url,
+  mine: p.owner?.id === me.id, writable: p.owner?.id === me.id || p.collaborative, color: i % 8, img: p.images?.[0]?.url,
 });
 // A calm colour taken from the playlist's own cover, so each column suits its picture.
 const tones = new Map();
@@ -102,6 +103,7 @@ function toTrack({ item, is_local }) {
   };
 }
 const FIELDS = encodeURIComponent('total,items(is_local,item(uri,name,duration_ms,artists(name),album(images),images,show(name,images)))');
+const fetchTracks = async id => (await allPages(`/playlists/${id}/items?additional_types=track,episode&fields=${FIELDS}`, 100)).map(toTrack);
 const loading = new Map();
 function ensureLoaded(id) {
   if (tracks.has(id)) return Promise.resolve(true);
@@ -111,7 +113,7 @@ function ensureLoaded(id) {
   const job = (async () => {
     try {
       await chain;                                   // let earlier changes land first
-      const list = (await allPages(`/playlists/${id}/items?additional_types=track,episode&fields=${FIELDS}`, 100)).map(toTrack);
+      const list = await fetchTracks(id);
       if (gen !== generation) return false;
       tracks.set(id, list); pl(id).total = list.length;
       return true;
@@ -235,6 +237,11 @@ function undo() {
   toast('Undone.'); render();
 }
 
+function addPlaylist(raw) {
+  const p = { ...toPlaylist(raw, playlists.length), mine: true, writable: true };
+  playlists.unshift(p); tracks.set(p.id, []); open.push(p.id); remember(); render();
+  return p;
+}
 async function createPlaylist() {
   const dlg = $('nameDlg'); $('nameInput').value = ''; dlg.returnValue = ''; dlg.showModal();
   await new Promise(r => dlg.addEventListener('close', r, { once: true }));
@@ -242,9 +249,7 @@ async function createPlaylist() {
   if (dlg.returnValue !== 'ok' || !name) return null;
   try {
     const raw = await api('POST', '/me/playlists', { name, public: false });
-    const p = { ...toPlaylist(raw, playlists.length), writable: true };
-    playlists.unshift(p); tracks.set(p.id, []);
-    open.push(p.id); remember(); render();
+    const p = addPlaylist(raw);
     document.querySelector(`.col[data-id="${CSS.escape(p.id)}"]`)?.scrollIntoView({ inline: 'nearest' });
     return p.id;
   } catch (e) { toast(e.message); return null; }
@@ -584,6 +589,146 @@ $('sendRemove').onclick = () => { $('sendDlg').close(); transfer(sel.pid, new Se
 $('sendClose').onclick = $('sendDone').onclick = () => $('sendDlg').close();
 $('sendDlg').onclick = e => { if (e.target === $('sendDlg')) $('sendDlg').close(); };   // click outside
 $('sendDlg').onclose = () => document.body.append($('toast'));
+
+/* ---------- merging playlists ---------- */
+let mergePick = [], mergeTarget = '', merging = false;   // mergePick = chosen playlist ids, in order
+$('openMerge').onclick = () => {
+  mergePick = sel.pid ? [sel.pid] : []; mergeTarget = '';
+  $('mergeFind').value = $('mergeName').value = '';
+  $('mergeForm').hidden = false; $('mergeLeft').hidden = true; $('mergeGo').textContent = 'Merge';
+  $('mergeTitle').textContent = 'Merge playlists';
+  $('mergeSub').textContent = 'Choose two or more. A song they share is added only once.';
+  drawMerge(); $('mergeDlg').showModal(); $('mergeList').scrollTop = 0;
+};
+const mergeSources = () => mergePick.filter(id => id !== mergeTarget);
+function drawMerge() {
+  const q = $('mergeFind').value.trim().toLowerCase(), top = $('mergeList').scrollTop;
+  const focused = document.activeElement?.closest?.('#mergeList .pick')?.dataset.id;
+  $('mergeList').replaceChildren(...playlists.filter(p => p.name.toLowerCase().includes(q)).map(p => {
+    const on = mergePick.includes(p.id);
+    const b = setCover(h('button', { className: `pick c${p.color}${on ? ' on' : ''}`, disabled: merging, data: { id: p.id } },
+      h('div', { className: 'cover' }), h('div', { className: 'txt' }, h('b', { textContent: p.name }), h('span', { textContent: count(p.total) + (p.mine ? '' : ` · by ${p.owner}`) })),
+      h('i', { className: 'tick', textContent: on ? '✓' : '' })), p);
+    b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', on);
+    return h('li', {}, b);
+  }));
+  $('mergeList').scrollTop = top;
+  if (focused) $('mergeList').querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
+
+  const chosen = mergePick.map(pl).filter(p => p?.writable), others = playlists.filter(p => p.writable && !mergePick.includes(p.id));
+  if (mergeTarget !== 'new' && !pl(mergeTarget)?.writable) mergeTarget = '';
+  mergeTarget ||= chosen[0]?.id || 'new';
+  const group = (label, list) => list.length ? [Object.assign(document.createElement('optgroup'), { label })].map(g => { g.append(...list.map(p => new Option(p.name, p.id))); return g; }) : [];
+  $('mergeInto').replaceChildren(new Option('A new playlist', 'new'), ...group('Chosen playlists', chosen), ...group('Your other playlists', others));
+  $('mergeInto').value = mergeTarget; $('mergeInto').disabled = $('mergeName').disabled = merging;
+  $('mergeName').hidden = mergeTarget !== 'new';
+
+  const ids = mergeTarget === 'new' ? mergePick : [...new Set([mergeTarget, ...mergePick])];
+  const waiting = ids.filter(id => !tracks.has(id)), broken = waiting.find(id => failed.has(id));
+  let text = '', ready = false;
+  if (ids.length < 2) text = mergePick.length ? 'Choose one more playlist.' : '';
+  else if (broken) text = `${pl(broken).name} couldn't be opened, so it can't be merged.`;
+  else if (waiting.length) { text = 'Comparing songs…'; waiting.forEach(id => ensureLoaded(id).then(() => { if ($('mergeDlg').open && !$('mergeForm').hidden && !merging) drawMerge(); })); }
+  else {
+    const base = tracks.get(mergeTarget) || [], plan = planMerge(base, mergeSources().map(id => tracks.get(id)));
+    text = `${count(base.length + plan.add.length)} in total. Adds ${plan.add.length}${plan.skipped ? `, skips ${plan.skipped} repeated` : ''}.` + (plan.stuck ? ` ${count(plan.stuck)} can't be copied by apps.` : '');
+    ready = mergeTarget !== 'new' || !!$('mergeName').value.trim();
+    if (!ready) text += ' Name the new playlist to continue.';
+  }
+  if (!merging) { $('mergeSum').textContent = text; $('mergeGo').disabled = !ready; }
+}
+async function runMerge() {
+  const sources = mergeSources();
+  merging = true; $('mergeGo').disabled = true; drawMerge();
+  const say = t => { $('mergeSum').textContent = t; };
+  say('Merging…');
+  let done = false, to = mergeTarget, plan;
+  try {
+    await chain;                                         // let earlier changes land first
+    if (to === 'new') to = addPlaylist(await api('POST', '/me/playlists', { name: $('mergeName').value.trim(), public: false })).id;
+    mergeTarget = to;                                    // a second try reuses the playlist it made
+    const base = tracks.get(to);
+    plan = planMerge(base, sources.map(id => tracks.get(id)));
+    const added = plan.add.map(t => ({ ...t, key: nextKey++ })), uris = added.map(t => t.uri);
+    setTracks(to, [...base, ...added]); fresh = new Set(added.slice(0, 40).map(t => t.key)); render();
+    if (uris.length) {
+      save(async () => {
+        let at = base.length;
+        for (const part of chunks(uris)) { await addRemote(to, part, at); at += part.length; say(`Merging… ${at - base.length} of ${uris.length}`); }
+        done = true;
+      });
+      await chain;
+      if (done) undoStack.push(() => { takeOut(to, new Set(uris)); save(() => removeRemote(to, uris)); });
+    } else done = true;
+  } catch (e) { toast(e.message); }
+  merging = false;
+  if (!done) { say("The merge didn't finish. Nothing was deleted, and it's safe to try again."); $('mergeGo').disabled = false; return drawMergeSoon(); }
+  if (!open.includes(to)) { open.push(to); remember(); }
+  render(); showLeftovers(to, sources, plan);
+}
+const drawMergeSoon = () => setTimeout(() => { if ($('mergeDlg').open && !merging) drawMerge(); }, 4000);
+
+// After a merge: offer to delete the playlists that are no longer needed.
+function showLeftovers(to, sources, plan) {
+  const left = sources.map(pl).filter(p => p?.mine);
+  $('mergeForm').hidden = true; $('mergeLeft').hidden = !left.length;
+  $('mergeTitle').textContent = `Merged into ${pl(to).name}`;
+  $('mergeSub').textContent = `${count(tracks.get(to).length)} in total: ${plan.add.length} added${plan.skipped ? `, ${plan.skipped} repeated and skipped` : ''}.`;
+  $('mergeSum').textContent = left.length ? 'Still need the old ones? Keep them, or delete them here.' : '';
+  $('mergeGo').textContent = 'Done'; $('mergeGo').disabled = false;
+  $('mergeLeft').replaceChildren(...left.map(p => {
+    const note = h('span', { textContent: count(p.total) }), button = h('button', { className: 'danger', textContent: 'Delete playlist' });
+    button.setAttribute('aria-label', `Delete ${p.name}`);
+    const stuck = tracks.get(p.id).filter(t => t.fixed).length;
+    if (stuck) { button.disabled = true; note.textContent = `Has ${count(stuck)} that apps can't copy. Delete it in Spotify if you don't need them.`; }
+    button.onclick = async () => {
+      button.disabled = true; button.textContent = 'Checking…';
+      try {
+        const undoDelete = await deletePlaylist(p, to);
+        note.textContent = 'Deleted'; button.textContent = 'Undo'; button.className = ''; button.disabled = false;
+        button.onclick = async () => { button.disabled = true; if (await undoDelete()) { note.textContent = 'Restored'; button.remove(); } else button.disabled = false; };
+      } catch (e) { note.textContent = e.message; button.textContent = 'Try again'; button.disabled = false; }
+    };
+    return h('li', { className: 'left' }, setCover(h('div', { className: `cover c${p.color}` }), p), h('div', { className: 'txt' }, h('b', { textContent: p.name }), note), button);
+  }));
+}
+const libraryPath = p => `/me/library?uris=${encodeURIComponent('spotify:playlist:' + p.id)}`;
+async function deletePlaylist(p, to) {
+  await chain;
+  // Ask Spotify for both playlists as they are now, in case something changed elsewhere.
+  const [target, source] = await Promise.all([fetchTracks(to), fetchTracks(p.id)]);
+  const lost = missingFrom(target, source);
+  if (lost) throw new Error(`Not deleted: ${count(lost)} ${lost === 1 ? "isn't" : "aren't"} in ${pl(to).name} yet.`);
+  await api('DELETE', libraryPath(p));
+  const at = playlists.indexOf(p), column = open.indexOf(p.id), list = tracks.get(p.id);
+  playlists = playlists.filter(x => x !== p); open = open.filter(id => id !== p.id); tracks.delete(p.id);
+  if (sel.pid === p.id) select(null, []);
+  undoStack = [];                                        // earlier steps may involve the deleted playlist
+  remember(); render();
+  return async () => {
+    try { await api('PUT', libraryPath(p)); }
+    catch { toast("Couldn't restore it here. You can restore it at spotify.com/account/recover-playlists."); return false; }
+    playlists.splice(at, 0, p); tracks.set(p.id, list || source);
+    if (column >= 0) open.splice(column, 0, p.id);
+    remember(); render();
+    return true;
+  };
+}
+$('mergeList').onclick = e => {
+  const id = e.target.closest('.pick')?.dataset.id;
+  if (!id || merging) return;
+  mergePick = mergePick.includes(id) ? mergePick.filter(x => x !== id) : [...mergePick, id];
+  if (mergeTarget !== 'new' && !mergePick.includes(mergeTarget)) mergeTarget = '';
+  if (mergePick.length === 1) mergeTarget = '';
+  drawMerge();
+};
+$('mergeFind').oninput = $('mergeName').oninput = drawMerge;
+$('mergeInto').onchange = () => { mergeTarget = $('mergeInto').value; drawMerge(); if (mergeTarget === 'new') $('mergeName').focus(); };
+$('mergeGo').onclick = () => $('mergeForm').hidden ? $('mergeDlg').close() : runMerge();
+$('mergeClose').onclick = () => { if (!merging) $('mergeDlg').close(); };
+$('mergeDlg').oncancel = e => { if (merging) e.preventDefault(); };
+$('mergeDlg').onclick = e => { if (e.target === $('mergeDlg') && !merging) $('mergeDlg').close(); };
+$('mergeDlg').onclose = () => document.body.append($('toast'));
 
 /* ---------- buttons and start-up ---------- */
 $('modeMove').onclick = () => { copyMode = false; render(); };

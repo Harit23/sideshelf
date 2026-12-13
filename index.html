@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://open.spotify.com">
 <link rel="preconnect" href="https://i.scdn.co">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..900&display=swap">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 
@@ -69,7 +69,7 @@
   </header>
   <aside id="library" aria-label="Your playlists">
     <input id="findPlaylist" type="search" placeholder="Find a playlist" aria-label="Find a playlist">
-    <button id="newPlaylist" data-drop="new">+ New playlist</button>
+    <div class="pair"><button id="newPlaylist" data-drop="new">+ New playlist</button><button id="openMerge">Merge</button></div>
     <ul id="playlists"></ul>
     <p class="keys"><kbd>1</kbd>–<kbd>9</kbd> send &nbsp;<kbd>↑</kbd> <kbd>↓</kbd> choose<br><kbd>Space</kbd> play &nbsp;<kbd>Del</kbd> remove</p>
   </aside>
@@ -98,11 +98,11 @@
   </footer>
 </div>
 
-<dialog id="sendDlg" aria-labelledby="sendTitle">
+<dialog id="sendDlg" class="sheet" aria-labelledby="sendTitle">
   <header>
     <div id="sendArt" class="art"></div>
     <div class="txt"><h2 id="sendTitle"></h2><span id="sendBy"></span></div>
-    <button id="sendClose" aria-label="Close">×</button>
+    <button id="sendClose" class="x" aria-label="Close">×</button>
   </header>
   <div class="sendTop">
     <div class="switch" role="group" aria-label="Move or copy"><button id="sendMove">Move</button><button id="sendCopy">Copy</button></div>
@@ -113,6 +113,27 @@
     <button id="sendRemove"></button>
     <a id="openSong" target="_blank" rel="noopener">Open in Spotify</a>
     <button id="sendDone" class="primary">Done</button>
+  </footer>
+</dialog>
+
+<dialog id="mergeDlg" class="sheet" aria-labelledby="mergeTitle">
+  <header>
+    <div class="txt"><h2 id="mergeTitle">Merge playlists</h2><span id="mergeSub"></span></div>
+    <button id="mergeClose" class="x" aria-label="Close">×</button>
+  </header>
+  <div id="mergeForm">
+    <div class="sendTop"><input id="mergeFind" type="search" placeholder="Find a playlist" aria-label="Find a playlist"></div>
+    <ul id="mergeList"></ul>
+    <div class="into">
+      <label for="mergeInto">Put all the songs in</label>
+      <select id="mergeInto"></select>
+      <input id="mergeName" maxlength="100" autocomplete="off" placeholder="Name the new playlist" aria-label="Name of the new playlist" hidden>
+    </div>
+  </div>
+  <ul id="mergeLeft" hidden></ul>
+  <footer>
+    <p id="mergeSum" role="status"></p>
+    <button id="mergeGo" class="primary">Merge</button>
   </footer>
 </dialog>
 
@@ -128,6 +149,6 @@
 
 <div id="toast" role="alert" hidden></div>
 <script src="config.js?v=5"></script>
-<script type="module" src="app.js?v=8"></script>
+<script type="module" src="app.js?v=10"></script>
 </body>
 </html>

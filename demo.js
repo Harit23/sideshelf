@@ -11,6 +11,7 @@ export const db = [
   make('d5', 'Rainy Sunday', 'me', [23, 24]),
   make('d6', "Priya's party mix", 'Priya', [25, 11, 13, 20]),
 ];
+const gone = [];
 const view = p => ({ id: p.id, name: p.name, owner: p.owner, collaborative: p.collaborative, items: { total: p.list.length } });
 
 export async function demoApi(method, path, body) {
@@ -19,6 +20,11 @@ export async function demoApi(method, path, body) {
   if (route === '/me') return { id: 'me', display_name: 'Demo' };
   if (route === '/me/playlists' && method === 'POST') { const p = make('n' + Date.now(), body.name, 'me', []); db.unshift(p); return view(p); }
   if (route === '/me/playlists') return { items: db.map(view), total: db.length, next: null };
+  if (route === '/me/library') {                          // delete or restore a playlist
+    const id = q.get('uris').split(':')[2];
+    if (method === 'DELETE') gone.push(...db.splice(db.findIndex(x => x.id === id), 1)); else db.push(...gone.splice(gone.findIndex(x => x.id === id), 1));
+    return {};
+  }
   const p = db.find(x => route === `/playlists/${x.id}/items`);
   if (!p) throw new Error('Not found');
   if (method === 'GET') { const o = +q.get('offset'); return { items: p.list.slice(o, o + 100).map(item => ({ is_local: false, item })), total: p.list.length }; }
