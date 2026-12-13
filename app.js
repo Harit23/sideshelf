@@ -283,7 +283,7 @@ function fill(col, i) {
   if (!demo) col.querySelector('header p').append(' · ', h('a', { href: `https://open.spotify.com/playlist/${encodeURIComponent(id)}`, target: '_blank', rel: 'noopener', textContent: 'Open in Spotify' }));
   const list = tracks.get(id), q = filters.get(id), t = sel.pid !== id && chosen(), here = col.querySelector('.here');
   const has = t && list?.some(x => sameSong(t, x));
-  here.textContent = !t || !list ? '' : has ? '✓ Has this song' : 'Not in here';
+  here.textContent = !t || !list ? '' : has ? '✓ In here' : 'Not in here';
   here.classList.toggle('yes', !!has);
   if (!list) {
     const msg = h('div', { className: 'msg' }, failed.get(id) || 'Loading songs…');
