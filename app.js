@@ -1,0 +1,466 @@
+import * as spotify from './spotify.js';
+import { demoApi } from './demo.js';
+
+const $ = id => document.getElementById(id);
+const h = (tag, props = {}, ...kids) => {
+  const el = Object.assign(document.createElement(tag), props);
+  for (const [k, v] of Object.entries(props.data || {})) el.dataset[k] = v;
+  el.append(...kids);
+  return el;
+};
+
+let api, demo = false, me;
+let playlists = [];             // [{id, name, total, owner, writable, color}]
+const tracks = new Map();       // playlist id -> [{key, uri, name, by, ms, img, fixed}]
+const failed = new Map();       // playlist id -> error message
+const filters = new Map();
+let open = [];                  // ids of playlists shown as columns, in order
+let sel = { pid: null, keys: new Set(), anchor: null };
+let copyMode = false, undoStack = [], now = null, drag = null, nextKey = 1;
+
+const pl = id => playlists.find(p => p.id === id);
+const count = n => `${n} song${n === 1 ? '' : 's'}`;
+const clock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+
+/* ---------- one queue, so Spotify sees changes in the order they were made ---------- */
+let chain = Promise.resolve(), pending = 0, generation = 0;
+function save(job) {
+  const gen = generation;
+  pending++; setStatus('Saving…');
+  chain = chain.then(async () => { if (gen === generation) await job(); }).catch(saveFailed).finally(() => {
+    if (--pending === 0) setStatus(demo ? 'Demo: nothing is saved' : 'All changes saved');
+  });
+}
+async function saveFailed(e) {
+  generation++; undoStack = [];
+  tracks.clear(); failed.clear();
+  toast(e.message + ' Reloaded your playlists from Spotify.');
+  if (e instanceof spotify.AuthError) return showWelcome(e.message);
+  render();
+  open.forEach(id => ensureLoaded(id));
+}
+const setStatus = t => { $('status').textContent = t; };
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6000);
+}
+
+/* ---------- loading ---------- */
+async function loadPlaylists() {
+  const all = [];
+  for (let offset = 0; ; offset += 50) {
+    const page = await api('GET', `/me/playlists?limit=50&offset=${offset}`);
+    all.push(...page.items.filter(Boolean));
+    if (offset + 50 >= page.total) break;
+  }
+  playlists = all.map(toPlaylist);
+}
+const toPlaylist = (p, i) => ({
+  id: p.id, name: p.name || 'Untitled', total: (p.items || p.tracks)?.total ?? 0, owner: p.owner?.display_name || 'someone else',
+  writable: p.owner?.id === me.id || p.collaborative, color: i % 8,
+});
+function toTrack({ item, is_local }) {
+  const images = item?.album?.images || item?.images || item?.show?.images || [];
+  return {
+    key: nextKey++, uri: item?.uri, name: item?.name || 'Unavailable song',
+    by: item?.artists?.map(a => a.name).join(', ') || item?.show?.name || '', ms: item?.duration_ms || 0,
+    img: images.at(-1)?.url, fixed: !item?.uri || is_local,   // Spotify's API can't add local files
+  };
+}
+const loading = new Map();
+function ensureLoaded(id) {
+  if (tracks.has(id)) return Promise.resolve(true);
+  if (loading.has(id)) return loading.get(id);
+  failed.delete(id);
+  const gen = generation;
+  const job = (async () => {
+    try {
+      await chain;                                   // let earlier changes land first
+      const list = [];
+      for (let offset = 0; ; offset += 100) {
+        const page = await api('GET', `/playlists/${id}/items?limit=100&offset=${offset}&additional_types=track,episode`);
+        list.push(...page.items.map(toTrack));
+        if (offset + 100 >= page.total) break;
+      }
+      if (gen !== generation) return false;
+      tracks.set(id, list); pl(id).total = list.length;
+      return true;
+    } catch (e) {
+      if (e instanceof spotify.AuthError) showWelcome(e.message);
+      failed.set(id, e.message);
+      return false;
+    }
+  })().finally(() => { loading.delete(id); if (gen !== generation && open.includes(id)) ensureLoaded(id); render(); });
+  loading.set(id, job);
+  return job;
+}
+
+/* ---------- changing playlists ---------- */
+const chunks = (a, n = 100) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
+const addRemote = async (id, uris, position) => {
+  let at = position;
+  for (const part of chunks(uris)) { await api('POST', `/playlists/${id}/items`, { uris: part, position: at }); at += part.length; }
+};
+const removeRemote = async (id, uris) => {
+  for (const part of chunks(uris)) await api('DELETE', `/playlists/${id}/items`, { items: part.map(uri => ({ uri })) });
+};
+const setTracks = (id, list) => { tracks.set(id, list); pl(id).total = list.length; };
+// Removing by address removes every copy of that song, because that is how Spotify's API works.
+function takeOut(id, uris) {
+  const out = [], keep = [];
+  tracks.get(id).forEach((t, index) => (uris.has(t.uri) && !t.fixed ? out.push({ index, t }) : keep.push(t)));
+  setTracks(id, keep);
+  return out;
+}
+
+// to = playlist id, or null to just remove. at = index in the destination, default end.
+async function transfer(from, keys, to, at, copy = copyMode) {
+  if (!(await ensureLoaded(from)) || (to && !(await ensureLoaded(to)))) return toast("That playlist couldn't be opened, so nothing was changed.");
+  const source = tracks.get(from);
+  const picked = source.filter(t => keys.has(t.key) && !t.fixed);
+  if (!picked.length) return toast("Spotify doesn't let apps move local or unavailable songs.");
+  if (from === to) return reorder(from, picked, at);
+  if (to && !pl(to).writable) return toast(`${pl(to).name} belongs to ${pl(to).owner}, so you can't add to it.`);
+  const taking = pl(from).writable && (!copy || !to);
+  if (!to && !taking) return toast(`${pl(from).name} belongs to ${pl(from).owner}, so you can't remove from it.`);
+
+  const uris = new Set(picked.map(t => t.uri));
+  const lastIndex = Math.max(...picked.map(t => source.indexOf(t)));
+  let added = [];
+  if (to) {
+    const dest = tracks.get(to), have = new Set(dest.map(t => t.uri)), seen = new Set();
+    added = picked.filter(t => !have.has(t.uri) && !seen.has(t.uri) && seen.add(t.uri)).map(t => ({ ...t, key: nextKey++ }));
+    at = Math.min(at ?? dest.length, dest.length);
+    setTracks(to, dest.toSpliced(at, 0, ...added));
+  }
+  const removed = taking ? takeOut(from, uris) : [];
+  const addUris = added.map(t => t.uri);
+  if (!addUris.length && !removed.length) return toast(`Already in ${pl(to).name}.`);
+  save(async () => {                                  // add first: a failure can never lose a song
+    if (addUris.length) await addRemote(to, addUris, at);
+    if (removed.length) await removeRemote(from, [...uris]);
+  });
+
+  undoStack.push(() => {
+    if (removed.length) {
+      const list = [...tracks.get(from)];
+      removed.forEach(({ index, t }) => list.splice(index, 0, t));
+      setTracks(from, list);
+    }
+    if (addUris.length) takeOut(to, new Set(addUris));
+    save(async () => {
+      for (let i = 0; i < removed.length;) {          // put back each unbroken run in one request
+        let j = i + 1;
+        while (j < removed.length && removed[j].index === removed[j - 1].index + 1) j++;
+        await addRemote(from, removed.slice(i, j).map(r => r.t.uri), removed[i].index);
+        i = j;
+      }
+      if (addUris.length) await removeRemote(to, addUris);
+    });
+  });
+
+  if (sel.pid === from && removed.length) {           // line up the next song for quick sorting
+    const list = tracks.get(from), next = list[Math.min(lastIndex + 1 - removed.filter(r => r.index <= lastIndex).length, list.length - 1)];
+    select(from, next ? [next.key] : []);
+    if (now && uris.has(now) && next && !next.fixed && !demo) play(next);
+  }
+  const what = picked.length === 1 ? picked[0].name : count(picked.length);
+  toast(!to ? `Removed ${what}.` : !addUris.length ? `Already in ${pl(to).name}, so removed from ${pl(from).name}.`
+    : `${taking ? 'Moved' : 'Copied'} ${what} to ${pl(to).name}.`);
+  render(); reveal();
+}
+
+function reorder(id, picked, at) {
+  if (at == null) return;
+  if (!pl(id).writable) return toast(`${pl(id).name} belongs to ${pl(id).owner}, so you can't reorder it.`);
+  if (picked.length > 25) return toast('Reorder up to 25 songs at a time.');
+  const list = [...tracks.get(id)], ops = [];
+  const anchor = list.slice(at).find(t => !picked.includes(t));
+  const shift = (a, i, j) => { const [t] = a.splice(i, 1); a.splice(j > i ? j - 1 : j, 0, t); };
+  for (const t of picked) {
+    const i = list.indexOf(t), j = anchor ? list.indexOf(anchor) : list.length;
+    if (j === i + 1) continue;
+    shift(list, i, j); ops.push([i, j]);
+  }
+  if (!ops.length) return;
+  const send = list => save(async () => {
+    for (const [i, j] of list) await api('PUT', `/playlists/${id}/items`, { range_start: i, insert_before: j, range_length: 1 });
+  });
+  setTracks(id, list); send(ops);
+  undoStack.push(() => {
+    const back = ops.map(([i, j]) => { const p = j > i ? j - 1 : j; return [p, i < p ? i : i + 1]; }).reverse();
+    const l = [...tracks.get(id)];
+    back.forEach(([i, j]) => shift(l, i, j));
+    setTracks(id, l); send(back);
+  });
+  render();
+}
+
+function undo() {
+  const step = undoStack.pop();
+  if (!step) return;
+  step(); sel = { pid: null, keys: new Set(), anchor: null };
+  toast('Undone.'); render();
+}
+
+async function createPlaylist() {
+  const dlg = $('nameDlg'); $('nameInput').value = ''; dlg.returnValue = ''; dlg.showModal();
+  await new Promise(r => dlg.addEventListener('close', r, { once: true }));
+  const name = $('nameInput').value.trim();
+  if (dlg.returnValue !== 'ok' || !name) return null;
+  try {
+    const raw = await api('POST', '/me/playlists', { name, public: false });
+    const p = { ...toPlaylist(raw, playlists.length), writable: true };
+    playlists.unshift(p); tracks.set(p.id, []);
+    open.push(p.id); remember(); render();
+    document.querySelector(`.col[data-id="${CSS.escape(p.id)}"]`)?.scrollIntoView({ inline: 'nearest' });
+    return p.id;
+  } catch (e) { toast(e.message); return null; }
+}
+async function sendTo(target, from, keys, at, copy) {
+  if (target === 'new') target = await createPlaylist();
+  else if (target === 'bin') target = undefined;
+  if (target !== null) await transfer(from, keys, target ?? null, at, copy);
+}
+
+/* ---------- drawing ---------- */
+function render() {
+  const find = $('findPlaylist').value.toLowerCase();
+  $('playlists').replaceChildren(...playlists.filter(p => p.name.toLowerCase().includes(find)).map(p => playlistButton(p)));
+  $('undo').disabled = !undoStack.length;
+  $('modeMove').setAttribute('aria-pressed', !copyMode); $('modeCopy').setAttribute('aria-pressed', copyMode);
+
+  const board = $('board'), left = board.scrollLeft, old = new Map([...board.querySelectorAll('.col')].map(c => [c.dataset.id, c]));
+  if (!open.length) return board.replaceChildren(h('p', { className: 'empty', textContent: 'Choose a playlist from the list to open it here. Open a few to sort between them.' }));
+  // Keep column shells so the filter box keeps focus and lists keep their scroll position.
+  const cols = open.map(id => old.get(id) || column(id));
+  if (cols.length !== board.children.length || cols.some((c, i) => board.children[i] !== c)) board.replaceChildren(...cols);
+  cols.forEach((c, i) => fill(c, i));
+  board.scrollLeft = left;
+}
+function playlistButton(p) {
+  const n = open.indexOf(p.id) + 1;
+  const li = h('li', {}, h('button', { className: `pl c${p.color}${n ? ' open' : ''}`, title: p.name, data: { id: p.id, drop: p.id, n: n || '' } },
+    h('span', { textContent: p.name }), h('small', { textContent: p.total })));
+  li.firstChild.setAttribute('aria-pressed', !!n);
+  return li;
+}
+function column(id) {
+  const p = pl(id);
+  const close = h('button', { textContent: '×', data: { act: 'close' } }); close.setAttribute('aria-label', `Close ${p.name}`);
+  const filter = h('input', { className: 'filter', type: 'search', placeholder: 'Find a song', value: filters.get(id) || '' });
+  filter.setAttribute('aria-label', `Find a song in ${p.name}`);
+  filter.oninput = () => { filters.set(id, filter.value.toLowerCase()); render(); };
+  return h('article', { className: `col c${p.color}`, data: { id, drop: id } },
+    h('header', {}, h('span', { className: 'num' }), h('div', {}, h('h2', { textContent: p.name, title: p.name }), h('p')), close),
+    filter, h('div', { className: 'songs' }));
+}
+function fill(col, i) {
+  const id = col.dataset.id, p = pl(id), box = col.querySelector('.songs'), top = box.scrollTop;
+  col.querySelector('.num').textContent = i + 1;
+  col.querySelector('header p').textContent = count(p.total) + (p.writable ? '' : ` · by ${p.owner}, copy only`);
+  const list = tracks.get(id), q = filters.get(id);
+  if (!list) {
+    const msg = h('div', { className: 'msg' }, failed.get(id) || 'Loading songs…');
+    if (failed.has(id)) msg.append(h('br'), h('button', { textContent: 'Try again', data: { act: 'retry' } }));
+    return box.replaceChildren(msg);
+  }
+  const shown = q ? list.filter(t => (t.name + ' ' + t.by).toLowerCase().includes(q)) : list;
+  box.replaceChildren(...(shown.length ? shown.map(t => songRow(id, t)) : [h('div', { className: 'msg', textContent: q ? 'No songs match.' : 'Empty. Drop songs here.' })]));
+  box.scrollTop = top;
+}
+function songRow(pid, t) {
+  const art = h('button', { className: 'art', tabIndex: -1, data: { act: 'play' } });
+  art.setAttribute('aria-label', `Play ${t.name}`);
+  if (t.img) art.append(h('img', { src: t.img, alt: '', loading: 'lazy', draggable: false }));
+  const more = h('button', { className: 'more', textContent: '⋯', data: { act: 'send' } });
+  more.setAttribute('aria-label', `Send ${t.name} to a playlist`);
+  const on = sel.pid === pid && sel.keys.has(t.key);
+  return h('div', { className: 'song' + (on ? ' sel' : '') + (t.fixed ? ' off' : '') + (now && now === t.uri ? ' now' : ''), draggable: !t.fixed, data: { key: t.key } },
+    art, h('div', { className: 'txt' }, h('b', { textContent: t.name, title: t.name }), h('span', { textContent: t.by })), h('time', { textContent: clock(t.ms) }), more);
+}
+function select(pid, keys, anchor = keys[0]) { sel = { pid, keys: new Set(keys), anchor }; }
+const reveal = () => document.querySelector('.song.sel')?.scrollIntoView({ block: 'nearest' });
+const remember = () => { if (!demo) localStorage.setItem('sideshelf.open', JSON.stringify(open)); };
+
+/* ---------- player (Spotify's own embed) ---------- */
+let embedApi, controller;
+window.onSpotifyIframeApiReady = a => { embedApi = a; };
+function play(t) {
+  if (t.fixed) return;
+  if (demo) return toast('The demo uses made-up songs. Connect Spotify to listen.');
+  if (!embedApi) return toast('The Spotify player is still loading. Try again in a moment.');
+  now = t.uri; $('playerNote').hidden = true; render();
+  if (controller) { controller.loadEntity(t.uri); return controller.play(); }
+  embedApi.createController($('player'), { uri: t.uri, width: '100%', height: 80 }, c => {
+    controller = c;
+    c.addListener('ready', () => c.play());
+  });
+}
+
+/* ---------- mouse and keyboard ---------- */
+const at = el => { const row = el.closest('.song'), pid = el.closest('.col')?.dataset.id; return { row, pid, key: row && +row.dataset.key }; };
+const trackBy = (pid, key) => tracks.get(pid)?.find(t => t.key === key);
+const visible = pid => [...document.querySelectorAll(`.col[data-id="${CSS.escape(pid)}"] .song`)].map(r => +r.dataset.key);
+
+$('board').addEventListener('click', e => {
+  const { row, pid, key } = at(e.target), act = e.target.closest('[data-act]')?.dataset.act;
+  if (act === 'close') { open = open.filter(x => x !== pid); if (sel.pid === pid) select(null, []); remember(); return render(); }
+  if (act === 'retry') { const p = ensureLoaded(pid); render(); return p; }
+  if (!row) return;
+  if (act === 'play') { select(pid, [key]); render(); return play(trackBy(pid, key)); }
+  if (act === 'send') { if (sel.pid !== pid || !sel.keys.has(key)) select(pid, [key]); render(); return openSend(); }
+  if (sel.pid === pid && e.shiftKey && sel.anchor) {
+    const keys = visible(pid), [a, b] = [keys.indexOf(sel.anchor), keys.indexOf(key)].sort((x, y) => x - y);
+    select(pid, keys.slice(Math.max(a, 0), b + 1), sel.anchor);
+  } else if (sel.pid === pid && (e.ctrlKey || e.metaKey)) {
+    sel.keys.has(key) ? sel.keys.delete(key) : sel.keys.add(key); sel.anchor = key;
+  } else select(pid, [key]);
+  render();
+});
+$('playlists').addEventListener('click', e => {
+  const id = e.target.closest('.pl')?.dataset.id;
+  if (!id) return;
+  if (open.includes(id)) open = open.filter(x => x !== id);
+  else { open.push(id); ensureLoaded(id); }
+  remember(); render();
+  document.querySelector(`.col[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ inline: 'nearest' });
+  document.querySelector(`.pl[data-id="${CSS.escape(id)}"]`)?.focus();
+});
+
+document.addEventListener('keydown', e => {
+  if ($('app').hidden || document.querySelector('dialog[open]') || e.target.matches('input')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return undo(); }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key.startsWith('Arrow') && open.length) {
+    const c = Math.max(open.indexOf(sel.pid), 0);
+    e.preventDefault();
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const pid = open[Math.min(Math.max(c + (e.key === 'ArrowRight' ? 1 : -1), 0), open.length - 1)], keys = visible(pid);
+      if (keys.length) select(pid, [keys[0]]);
+    } else {
+      const pid = open[c], keys = visible(pid), i = keys.indexOf(sel.anchor);
+      if (keys.length) select(pid, [keys[i < 0 ? 0 : Math.min(Math.max(i + (e.key === 'ArrowDown' ? 1 : -1), 0), keys.length - 1)]]);
+    }
+    render(); return reveal();
+  }
+  if (!sel.keys.size) return;
+  if (/^[1-9]$/.test(e.key) && open[e.key - 1] && open[e.key - 1] !== sel.pid) transfer(sel.pid, new Set(sel.keys), open[e.key - 1]);
+  else if (e.key === 'Delete' || e.key === 'Backspace') transfer(sel.pid, new Set(sel.keys), null);
+  else if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); const t = trackBy(sel.pid, [...sel.keys][0]); now === t?.uri && controller ? controller.togglePlay() : t && play(t); }
+});
+
+/* ---------- drag and drop ---------- */
+const clearMarks = () => document.querySelectorAll('.over,.before,.after').forEach(x => x.classList.remove('over', 'before', 'after'));
+document.addEventListener('dragstart', e => {
+  const { row, pid, key } = e.target.closest?.('.song') ? at(e.target) : {};
+  if (!row) return;
+  if (sel.pid !== pid || !sel.keys.has(key)) {
+    select(pid, [key]);
+    document.querySelectorAll('.song.sel').forEach(x => x.classList.remove('sel'));   // no re-render: it would cancel the drag
+    row.classList.add('sel');
+  }
+  drag = { pid, keys: new Set(sel.keys) };
+  e.dataTransfer.effectAllowed = 'copyMove';
+  e.dataTransfer.setData('text/plain', trackBy(pid, key).name);
+  requestAnimationFrame(() => document.querySelectorAll('.song.sel').forEach(x => x.classList.add('drag')));
+});
+const isCopy = e => copyMode !== (e.ctrlKey || e.altKey);        // hold Ctrl (Option on Mac) to flip the mode
+document.addEventListener('dragover', e => {
+  const zone = drag && e.target.closest?.('[data-drop]');
+  clearMarks();
+  if (!zone) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = isCopy(e) && zone.id !== 'bin' ? 'copy' : 'move';
+  const row = e.target.closest('.song');
+  if (row) { const r = row.getBoundingClientRect(); row.classList.add(e.clientY < r.top + r.height / 2 ? 'before' : 'after'); }
+  if (!row || zone.dataset.drop !== drag.pid) zone.classList.add('over');
+});
+document.addEventListener('drop', e => {
+  const zone = drag && e.target.closest?.('[data-drop]');
+  if (!zone) return;
+  e.preventDefault();
+  const { pid, keys } = drag, row = e.target.closest('.song'), target = zone.dataset.drop;
+  let index;
+  if (row) { const r = row.getBoundingClientRect(); index = tracks.get(target).findIndex(t => t.key === +row.dataset.key) + (e.clientY < r.top + r.height / 2 ? 0 : 1); }
+  else if (target === pid && e.target.closest('.songs')) index = tracks.get(pid).length;
+  const copy = isCopy(e);
+  endDrag(); sendTo(target, pid, keys, index, copy);
+});
+const endDrag = () => { drag = null; clearMarks(); document.querySelectorAll('.song.drag').forEach(x => x.classList.remove('drag')); };
+document.addEventListener('dragend', endDrag);
+
+/* ---------- "send to" list: works on phones and without a mouse ---------- */
+function openSend() {
+  const picked = tracks.get(sel.pid).filter(t => sel.keys.has(t.key));
+  $('sendTitle').textContent = `${copyMode || !pl(sel.pid).writable ? 'Copy' : 'Move'} ${picked.length === 1 ? picked[0].name : count(picked.length)} to`;
+  $('sendFind').value = ''; fillSend(); $('sendDlg').showModal();
+}
+function fillSend() {
+  const q = $('sendFind').value.toLowerCase(), rank = p => (open.indexOf(p.id) + 1) || 99;
+  const extra = (id, text) => h('li', {}, h('button', { className: 'pl', textContent: text, data: { id, n: id === 'new' ? '+' : '–' } }));
+  $('sendList').replaceChildren(
+    ...playlists.filter(p => p.writable && p.id !== sel.pid && p.name.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b)).map(playlistButton),
+    extra('new', 'New playlist'), ...(pl(sel.pid).writable ? [extra('bin', 'Remove from this playlist')] : []));
+}
+$('sendFind').oninput = fillSend;
+$('sendList').addEventListener('click', e => {
+  const id = e.target.closest('.pl')?.dataset.id;
+  if (!id) return;
+  $('sendDlg').close(); sendTo(id, sel.pid, new Set(sel.keys));
+});
+
+/* ---------- buttons and start-up ---------- */
+$('modeMove').onclick = () => { copyMode = false; render(); };
+$('modeCopy').onclick = () => { copyMode = true; render(); };
+$('undo').onclick = undo;
+$('newPlaylist').onclick = createPlaylist;
+$('findPlaylist').oninput = render;
+$('toggleList').onclick = () => $('toggleList').setAttribute('aria-expanded', $('library').classList.toggle('show'));
+$('signout').onclick = () => {
+  if (pending) return toast('Still saving. Try again in a moment.');
+  if (!demo) { spotify.signOut(); localStorage.removeItem('sideshelf.open'); }
+  location.href = spotify.redirectUri;
+};
+$('copyRedirect').onclick = async () => {
+  try { await navigator.clipboard.writeText(spotify.redirectUri); $('copyRedirect').textContent = 'Copied'; }
+  catch { getSelection().selectAllChildren($('redirect')); }
+};
+$('connect').onclick = () => {
+  const id = $('clientId').value.trim();
+  if (!/^[0-9a-f]{32}$/i.test(id)) { $('setup').open = true; $('clientId').focus(); return showError('Add your Spotify Client ID below first. The steps take about two minutes.'); }
+  localStorage.setItem('sideshelf.client', id);
+  spotify.beginLogin();
+};
+$('demo').onclick = () => { demo = true; start(); };
+addEventListener('beforeunload', e => { if (pending && !demo) e.preventDefault(); });
+
+const showError = t => { $('welcomeError').textContent = t; $('welcomeError').hidden = !t; };
+function showWelcome(error = '') { $('app').hidden = true; $('welcome').hidden = false; showError(error); }
+
+async function start() {
+  api = demo ? demoApi : spotify.api;
+  $('welcome').hidden = true; $('app').hidden = false;
+  $('signout').textContent = demo ? 'Leave demo' : 'Sign out';
+  setStatus('Loading your playlists…');
+  try {
+    me = await api('GET', '/me');
+    await loadPlaylists();
+  } catch (e) { return showWelcome(e.message); }
+  const saved = demo ? [] : JSON.parse(localStorage.getItem('sideshelf.open') || '[]').filter(pl);
+  open = saved.length ? saved : playlists.slice(0, 4).map(p => p.id);
+  setStatus(demo ? 'Demo: nothing is saved' : `${playlists.length} playlists`);
+  open.forEach(id => ensureLoaded(id));
+  render();
+  if (!demo && !embedApi) document.body.append(h('script', { src: 'https://open.spotify.com/embed/iframe-api/v1', async: true }));
+}
+
+$('redirect').textContent = spotify.redirectUri;
+$('clientId').value = spotify.getClientId();
+if (window.SIDESHELF_CLIENT_ID) $('setup').hidden = true;
+try {
+  await spotify.finishLogin();
+  if (new URLSearchParams(location.search).has('demo')) demo = true;
+  if (demo || spotify.signedIn()) start();
+} catch (e) { showWelcome(e.message); }

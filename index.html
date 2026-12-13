@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sideshelf: sort your playlists side by side</title>
+<meta name="description" content="See your Spotify playlists side by side and drag songs to where they belong.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='4' width='8' height='24' rx='2' fill='%23e8442e'/%3E%3Crect x='12' y='4' width='8' height='24' rx='2' fill='%232f4be0'/%3E%3Crect x='22' y='4' width='8' height='24' rx='2' fill='%23f2b01e'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<main id="welcome">
+  <section class="intro">
+    <p class="logo"><i></i><i></i><i></i> Sideshelf</p>
+    <h1>Put every song on the right shelf.</h1>
+    <p class="lede">See your Spotify playlists side by side. Play a song, then drag it where it belongs. Spotify updates as you go.</p>
+    <p id="welcomeError" class="error" role="alert" hidden></p>
+    <div class="actions">
+      <button id="connect" class="primary">Connect Spotify</button>
+      <button id="demo">Try the demo</button>
+    </div>
+    <details id="setup">
+      <summary>First-time setup</summary>
+      <ol>
+        <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify developer dashboard</a> and create an app. This needs Spotify Premium.</li>
+        <li>Choose <b>Web API</b> and add this exact Redirect URI:
+          <span class="copyline"><code id="redirect"></code><button id="copyRedirect">Copy</button></span></li>
+        <li>Copy the app's <b>Client ID</b> and paste it here. Never paste the Client Secret.</li>
+      </ol>
+      <label for="clientId">Client ID</label>
+      <input id="clientId" autocomplete="off" spellcheck="false" placeholder="32 letters and numbers">
+      <p class="fine">The Client ID and your sign-in stay in this browser.</p>
+    </details>
+  </section>
+  <div class="scene" aria-hidden="true">
+    <div class="shelf c0"><b>1</b><span>Morning</span><i></i><i></i><i></i></div>
+    <div class="shelf c1"><b>2</b><span>Gym</span><i></i><i></i><i></i><i></i></div>
+    <div class="shelf c2"><b>3</b><span>Late drive</span><i></i><i></i></div>
+    <div class="flying"></div>
+  </div>
+</main>
+
+<div id="app" hidden>
+  <header class="bar">
+    <p class="logo"><i></i><i></i><i></i> <span>Sideshelf</span></p>
+    <div class="switch" role="group" aria-label="What dragging does">
+      <button id="modeMove" aria-pressed="true">Move</button><button id="modeCopy" aria-pressed="false">Copy</button>
+    </div>
+    <button id="undo" disabled>Undo</button>
+    <p id="status" role="status"></p>
+    <button id="toggleList" aria-expanded="false" aria-controls="library">Playlists</button>
+    <button id="signout">Sign out</button>
+  </header>
+  <aside id="library" aria-label="Your playlists">
+    <input id="findPlaylist" type="search" placeholder="Find a playlist" aria-label="Find a playlist">
+    <button id="newPlaylist" data-drop="new">+ New playlist</button>
+    <ul id="playlists"></ul>
+  </aside>
+  <section id="board" aria-label="Open playlists"></section>
+  <footer id="dock">
+    <div id="playerWrap"><div id="player"></div><p id="playerNote">Press play on a song to hear it here.</p></div>
+    <p class="keys"><kbd>1</kbd>–<kbd>9</kbd> send selected song &nbsp; <kbd>↑</kbd> <kbd>↓</kbd> choose &nbsp; <kbd>Space</kbd> play &nbsp; <kbd>Del</kbd> remove</p>
+    <div id="bin" data-drop="bin">Drop here to remove</div>
+  </footer>
+</div>
+
+<dialog id="sendDlg" aria-labelledby="sendTitle">
+  <h2 id="sendTitle"></h2>
+  <input id="sendFind" type="search" placeholder="Find a playlist" aria-label="Find a playlist">
+  <ul id="sendList"></ul>
+  <form method="dialog"><button>Cancel</button></form>
+</dialog>
+
+<dialog id="nameDlg" aria-labelledby="nameTitle">
+  <form method="dialog">
+    <h2 id="nameTitle">New playlist</h2>
+    <label for="nameInput">Name</label>
+    <input id="nameInput" maxlength="100" autocomplete="off">
+    <p class="fine">It will be created as private.</p>
+    <div class="actions"><button class="primary" value="ok">Create playlist</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<div id="toast" role="alert" hidden></div>
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
