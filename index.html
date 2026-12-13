@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sideshelf: sort your playlists side by side</title>
 <meta name="description" content="See your Spotify playlists side by side and drag songs to where they belong.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='13' width='7' height='15' rx='2' fill='%231ed760'/%3E%3Crect x='12' y='4' width='7' height='24' rx='2' fill='%231ed760'/%3E%3Crect x='22' y='9' width='7' height='19' rx='2' fill='%231ed760'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='13' width='7' height='15' rx='2' fill='%23ff6b57'/%3E%3Crect x='12' y='4' width='7' height='24' rx='2' fill='%23ffb938'/%3E%3Crect x='22' y='9' width='7' height='19' rx='2' fill='%238b7bff'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..900&display=swap">
@@ -23,6 +23,7 @@
       <button id="connect" class="primary">Connect Spotify</button>
       <button id="demo">Try the demo</button>
     </div>
+    <p class="fine">Sideshelf is an independent app, not made by Spotify. It has no server: your sign-in and playlists stay in this browser, and Sign out clears them.</p>
     <details id="setup">
       <summary>First-time setup</summary>
       <ol>
@@ -62,7 +63,7 @@
   </aside>
   <section id="board" aria-label="Open playlists"></section>
   <footer id="dock">
-    <div id="playerWrap"><div id="player"></div><p id="playerNote">Press play on a song to hear it here.</p></div>
+    <div id="playerWrap"><div id="player"></div><p id="playerNote">Press play on a song to hear it here. Playlists and artwork come from Spotify.</p></div>
     <p class="keys"><kbd>1</kbd>–<kbd>9</kbd> send selected song &nbsp; <kbd>↑</kbd> <kbd>↓</kbd> choose &nbsp; <kbd>Space</kbd> play &nbsp; <kbd>Del</kbd> remove</p>
     <div id="bin" data-drop="bin">Drop here to remove</div>
   </footer>
@@ -72,7 +73,7 @@
   <h2 id="sendTitle"></h2>
   <input id="sendFind" type="search" placeholder="Find a playlist" aria-label="Find a playlist">
   <ul id="sendList"></ul>
-  <form method="dialog"><button>Cancel</button></form>
+  <form method="dialog"><button>Cancel</button> <a id="openSong" target="_blank" rel="noopener">Open in Spotify</a></form>
 </dialog>
 
 <dialog id="nameDlg" aria-labelledby="nameTitle">

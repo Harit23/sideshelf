@@ -244,8 +244,8 @@ function render() {
 }
 function playlistButton(p) {
   const n = open.indexOf(p.id) + 1;
-  const li = h('li', {}, h('button', { className: `pl c${p.color}${n ? ' open' : ''}`, title: p.name, data: { id: p.id, drop: p.id, n: n || '' } },
-    h('span', { textContent: p.name }), h('small', { textContent: p.total })));
+  const li = h('li', {}, h('button', { className: `pl c${p.color}${n ? ' open' : ''}`, title: p.name, data: { id: p.id, drop: p.id, n: '' } },
+    h('span', { textContent: p.name }), ...(n ? [h('i', { textContent: n })] : []), h('small', { textContent: p.total })));
   setCover(li.firstChild, p).setAttribute('aria-pressed', !!n);
   return li;
 }
@@ -256,13 +256,14 @@ function column(id) {
   filter.setAttribute('aria-label', `Find a song in ${p.name}`);
   filter.oninput = () => { filters.set(id, filter.value.toLowerCase()); render(); };
   return setCover(h('article', { className: `col c${p.color}`, data: { id, drop: id } },
-    h('header', {}, h('div', { className: 'cover' }, h('span', { className: 'num' })), h('div', {}, h('h2', { textContent: p.name, title: p.name }), h('p')), close),
+    h('header', {}, h('div', { className: 'cover' }), h('div', {}, h('span', { className: 'num' }), h('h2', { textContent: p.name, title: p.name }), h('p')), close),
     filter, h('div', { className: 'songs' })), p);
 }
 function fill(col, i) {
   const id = col.dataset.id, p = pl(id), box = col.querySelector('.songs'), top = box.scrollTop;
   col.querySelector('.num').textContent = i + 1;
   col.querySelector('header p').textContent = count(p.total) + (p.writable ? '' : ` · by ${p.owner}, copy only`);
+  if (!demo) col.querySelector('header p').append(' · ', h('a', { href: `https://open.spotify.com/playlist/${encodeURIComponent(id)}`, target: '_blank', rel: 'noopener', textContent: 'Open in Spotify' }));
   const list = tracks.get(id), q = filters.get(id);
   if (!list) {
     const msg = h('div', { className: 'msg' }, failed.get(id) || 'Loading songs…');
@@ -274,15 +275,17 @@ function fill(col, i) {
   box.scrollTop = top;
 }
 function songRow(pid, t) {
-  const art = h('button', { className: 'art', tabIndex: -1, data: { act: 'play' } });
-  art.setAttribute('aria-label', `Play ${t.name}`);
+  const playing = now && now === t.uri;
+  const start = h('button', { className: 'play', tabIndex: -1, textContent: playing ? '♫' : '▶', data: { act: 'play' } });
+  start.setAttribute('aria-label', `Play ${t.name}`);
+  const art = h('div', { className: 'art' });
   if (t.img) art.append(h('img', { src: t.img, alt: '', loading: 'lazy', draggable: false }));
   else art.style.background = tint(t.name);
   const more = h('button', { className: 'more', textContent: '⋯', data: { act: 'send' } });
   more.setAttribute('aria-label', `Send ${t.name} to a playlist`);
   const on = sel.pid === pid && sel.keys.has(t.key);
-  return h('div', { className: 'song' + (on ? ' sel' : '') + (t.fixed ? ' off' : '') + (now && now === t.uri ? ' now' : ''), draggable: !t.fixed, data: { key: t.key } },
-    art, h('div', { className: 'txt' }, h('b', { textContent: t.name, title: t.name }), h('span', { textContent: t.by })), h('time', { textContent: clock(t.ms) }), more);
+  return h('div', { className: 'song' + (on ? ' sel' : '') + (t.fixed ? ' off' : '') + (playing ? ' now' : ''), draggable: !t.fixed, data: { key: t.key } },
+    start, art, h('div', { className: 'txt' }, h('b', { textContent: t.name, title: t.name }), h('span', { textContent: t.by })), h('time', { textContent: clock(t.ms) }), more);
 }
 function select(pid, keys, anchor = keys[0]) { sel = { pid, keys: new Set(keys), anchor }; }
 const reveal = () => document.querySelector('.song.sel')?.scrollIntoView({ block: 'nearest' });
@@ -399,6 +402,9 @@ document.addEventListener('dragend', endDrag);
 function openSend() {
   const picked = tracks.get(sel.pid).filter(t => sel.keys.has(t.key));
   $('sendTitle').textContent = `${copyMode || !pl(sel.pid).writable ? 'Copy' : 'Move'} ${picked.length === 1 ? picked[0].name : count(picked.length)} to`;
+  const link = picked.length === 1 && /^spotify:(track|episode):(\w+)$/.exec(picked[0].uri);
+  $('openSong').hidden = !link;
+  if (link) $('openSong').href = `https://open.spotify.com/${link[1]}/${link[2]}`;
   $('sendFind').value = ''; fillSend(); $('sendDlg').showModal();
 }
 function fillSend() {
