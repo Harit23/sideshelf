@@ -58,8 +58,11 @@ async function loadPlaylists() {
 }
 const toPlaylist = (p, i) => ({
   id: p.id, name: p.name || 'Untitled', total: (p.items || p.tracks)?.total ?? 0, owner: p.owner?.display_name || 'someone else',
-  writable: p.owner?.id === me.id || p.collaborative, color: i % 8,
+  writable: p.owner?.id === me.id || p.collaborative, color: i % 8, img: p.images?.[0]?.url,
 });
+const setCover = (el, p) => { if (p.img) el.style.setProperty('--img', `url(${JSON.stringify(p.img)})`); return el; };
+// A steady made-up colour for songs that have no cover picture.
+const tint = s => { let n = 0; for (const c of s) n = (n * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg, hsl(${n} 55% 52%), hsl(${n + 50} 60% 26%))`; };
 function toTrack({ item, is_local }) {
   const images = item?.album?.images || item?.images || item?.show?.images || [];
   return {
@@ -243,7 +246,7 @@ function playlistButton(p) {
   const n = open.indexOf(p.id) + 1;
   const li = h('li', {}, h('button', { className: `pl c${p.color}${n ? ' open' : ''}`, title: p.name, data: { id: p.id, drop: p.id, n: n || '' } },
     h('span', { textContent: p.name }), h('small', { textContent: p.total })));
-  li.firstChild.setAttribute('aria-pressed', !!n);
+  setCover(li.firstChild, p).setAttribute('aria-pressed', !!n);
   return li;
 }
 function column(id) {
@@ -252,9 +255,9 @@ function column(id) {
   const filter = h('input', { className: 'filter', type: 'search', placeholder: 'Find a song', value: filters.get(id) || '' });
   filter.setAttribute('aria-label', `Find a song in ${p.name}`);
   filter.oninput = () => { filters.set(id, filter.value.toLowerCase()); render(); };
-  return h('article', { className: `col c${p.color}`, data: { id, drop: id } },
-    h('header', {}, h('span', { className: 'num' }), h('div', {}, h('h2', { textContent: p.name, title: p.name }), h('p')), close),
-    filter, h('div', { className: 'songs' }));
+  return setCover(h('article', { className: `col c${p.color}`, data: { id, drop: id } },
+    h('header', {}, h('div', { className: 'cover' }, h('span', { className: 'num' })), h('div', {}, h('h2', { textContent: p.name, title: p.name }), h('p')), close),
+    filter, h('div', { className: 'songs' })), p);
 }
 function fill(col, i) {
   const id = col.dataset.id, p = pl(id), box = col.querySelector('.songs'), top = box.scrollTop;
@@ -274,6 +277,7 @@ function songRow(pid, t) {
   const art = h('button', { className: 'art', tabIndex: -1, data: { act: 'play' } });
   art.setAttribute('aria-label', `Play ${t.name}`);
   if (t.img) art.append(h('img', { src: t.img, alt: '', loading: 'lazy', draggable: false }));
+  else art.style.background = tint(t.name);
   const more = h('button', { className: 'more', textContent: '⋯', data: { act: 'send' } });
   more.setAttribute('aria-label', `Send ${t.name} to a playlist`);
   const on = sel.pid === pid && sel.keys.has(t.key);
