@@ -14,7 +14,7 @@ let api, demo = false, me;
 let playlists = [];             // [{id, name, total, owner, writable, color}]
 const tracks = new Map();       // playlist id -> [{key, uri, name, by, ms, img, fixed}]
 const failed = new Map();       // playlist id -> error message
-const filters = new Map();
+let filter = '', fresh = new Set();  // song search, and keys of songs that just arrived
 let open = [];                  // ids of playlists shown as columns, in order
 let sel = { pid: null, keys: new Set(), anchor: null };
 let copyMode = false, undoStack = [], now = null, drag = null, nextKey = 1;
@@ -61,6 +61,30 @@ const toPlaylist = (p, i) => ({
   id: p.id, name: p.name || 'Untitled', total: (p.items || p.tracks)?.total ?? 0, owner: p.owner?.display_name || 'someone else',
   writable: p.owner?.id === me.id || p.collaborative, color: i % 8, img: p.images?.[0]?.url,
 });
+// A calm colour taken from the playlist's own cover, so each column suits its picture.
+const tones = new Map();
+async function toneOf(url) {
+  const img = Object.assign(new Image(), { crossOrigin: 'anonymous', src: url });
+  await img.decode();
+  const c = Object.assign(document.createElement('canvas'), { width: 24, height: 24 }).getContext('2d', { willReadFrequently: true });
+  c.drawImage(img, 0, 0, 24, 24);
+  const d = c.getImageData(0, 0, 24, 24).data;
+  let x = 0, y = 0, sum = 0, total = 0;
+  for (let i = 0; i < d.length; i += 4) {             // average the hue, letting vivid pixels count for more
+    const [r, g, b] = [d[i], d[i + 1], d[i + 2]], max = Math.max(r, g, b), span = max - Math.min(r, g, b);
+    total += max ? span / max : 0;
+    if (!span) continue;
+    const hue = (max === r ? (g - b) / span : max === g ? 2 + (b - r) / span : 4 + (r - g) / span) * Math.PI / 3;
+    x += Math.cos(hue) * span; y += Math.sin(hue) * span; sum += span;
+  }
+  const vivid = total / 576;
+  return `hsl(${Math.round(Math.atan2(y, x) * 180 / Math.PI)} ${sum ? Math.round(Math.min(55, 12 + vivid * 60)) : 0}% 31%)`;
+}
+function paint(el, p) {
+  if (!p.img) return;
+  if (!tones.has(p.id)) tones.set(p.id, toneOf(p.img).catch(() => null));   // not readable: keep the built-in colour
+  tones.get(p.id).then(tone => tone && el.style.setProperty('--c', tone));
+}
 const setCover = (el, p) => { if (p.img) el.style.setProperty('--img', `url(${JSON.stringify(p.img)})`); return el; };
 // A steady made-up colour for songs that have no cover picture.
 const tint = s => { let n = 0; for (const c of s) n = (n * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg, hsl(${n} 55% 52%), hsl(${n + 50} 60% 26%))`; };
@@ -137,6 +161,7 @@ async function transfer(from, keys, to, at, copy = copyMode) {
     added = picked.filter(t => !have.has(t.uri) && !seen.has(t.uri) && seen.add(t.uri)).map(t => ({ ...t, key: nextKey++ }));
     at = Math.min(at ?? dest.length, dest.length);
     setTracks(to, dest.toSpliced(at, 0, ...added));
+    fresh = new Set(added.map(t => t.key));
   }
   const removed = taking ? takeOut(from, uris) : [];
   const addUris = added.map(t => t.uri);
@@ -252,11 +277,12 @@ function render() {
 
   const board = $('board'), left = board.scrollLeft, old = new Map([...board.querySelectorAll('.col')].map(c => [c.dataset.id, c]));
   if (!open.length) return board.replaceChildren(h('p', { className: 'empty', textContent: 'Choose a playlist from the list to open it here. Open a few to sort between them.' }));
-  // Keep column shells so the filter box keeps focus and lists keep their scroll position.
+  // Keep column shells so lists keep their scroll position.
   const cols = open.map(id => old.get(id) || column(id));
   if (cols.length !== board.children.length || cols.some((c, i) => board.children[i] !== c)) board.replaceChildren(...cols);
   cols.forEach((c, i) => fill(c, i));
   board.scrollLeft = left;
+  fresh.clear();
   scrollToTwins();
 }
 function playlistButton(p) {
@@ -266,28 +292,37 @@ function playlistButton(p) {
   setCover(li.firstChild, p).setAttribute('aria-pressed', !!n);
   return li;
 }
+const ICON = { play: 'M4 2.2v11.6L13.5 8z', more: 'M3 6.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zm5 0a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zm5 0a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z', out: 'M3 3h4v1.500H4.500v7h7V9H13v4H3zm6-1h5v5h-1.500V4.600L7.500 9.600 6.400 8.500l5-5H9z', close: 'M3.500 2.400 8 6.900l4.500-4.500 1.100 1.100L9.100 8l4.500 4.500-1.100 1.100L8 9.100l-4.500 4.500-1.100-1.100L6.900 8 2.400 3.500z' };
+function iconIn(el, name, label) {
+  el.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ICON[name]}"/></svg>`;
+  el.setAttribute('aria-label', label); el.title = label;
+  return el;
+}
 function column(id) {
   const p = pl(id);
-  const close = h('button', { textContent: '×', data: { act: 'close' } }); close.setAttribute('aria-label', `Close ${p.name}`);
-  const filter = h('input', { className: 'filter', type: 'search', placeholder: 'Find a song', value: filters.get(id) || '' });
-  filter.setAttribute('aria-label', `Find a song in ${p.name}`);
-  filter.oninput = () => { filters.set(id, filter.value.toLowerCase()); render(); };
-  return setCover(h('article', { className: `col c${p.color}`, data: { id, drop: id } },
-    h('header', {}, h('div', { className: 'cover' }), h('div', {}, h('span', { className: 'num' }), h('span', { className: 'here' }), h('h2', { textContent: p.name, title: p.name }), h('p')), close),
-    filter, h('div', { className: 'songs' })), p);
+  const tools = h('div', { className: 'tools' });
+  if (!demo) tools.append(iconIn(h('a', { href: `https://open.spotify.com/playlist/${encodeURIComponent(id)}`, target: '_blank', rel: 'noopener' }), 'out', `Open ${p.name} in Spotify`));
+  tools.append(iconIn(h('button', { data: { act: 'close' } }), 'close', `Close ${p.name}`));
+  const col = setCover(h('article', { className: `col c${p.color}`, data: { id, drop: id } },
+    h('header', {}, h('div', { className: 'cover' }), h('div', { className: 'head' }, h('h2', { textContent: p.name, title: p.name }),
+      h('p', {}, h('span', { className: 'num' }), h('span', { className: 'count' }), h('span', { className: 'here' }))), tools),
+    h('div', { className: 'songs' })), p);
+  paint(col, p);
+  return col;
 }
 function fill(col, i) {
   const id = col.dataset.id, p = pl(id), box = col.querySelector('.songs'), top = box.scrollTop;
   col.querySelector('.num').textContent = i + 1;
-  col.querySelector('header p').textContent = count(p.total) + (p.writable ? '' : ` · by ${p.owner}, copy only`);
-  if (!demo) col.querySelector('header p').append(' · ', h('a', { href: `https://open.spotify.com/playlist/${encodeURIComponent(id)}`, target: '_blank', rel: 'noopener', textContent: 'Open in Spotify' }));
-  const list = tracks.get(id), q = filters.get(id), t = sel.pid !== id && chosen(), here = col.querySelector('.here');
+  col.querySelector('.count').textContent = count(p.total);
+  const list = tracks.get(id), q = filter, t = sel.pid !== id && chosen(), here = col.querySelector('.here');
   const has = t && list?.some(x => sameSong(t, x));
-  here.textContent = !t || !list ? '' : has ? '✓ In here' : 'Not in here';
+  here.textContent = !t || !list ? (p.writable ? '' : 'Copy only') : has ? '✓ In here' : 'Not in here';
   here.classList.toggle('yes', !!has);
+  here.title = p.writable ? '' : `This playlist belongs to ${p.owner}. You can copy songs out of it.`;
   if (!list) {
-    const msg = h('div', { className: 'msg' }, failed.get(id) || 'Loading songs…');
-    if (failed.has(id)) msg.append(h('br'), h('button', { textContent: 'Try again', data: { act: 'retry' } }));
+    if (!failed.has(id)) return box.replaceChildren(...Array.from({ length: 8 }, () => h('div', { className: 'wait' })));
+    const msg = h('div', { className: 'msg' }, failed.get(id));
+    msg.append(h('br'), h('button', { textContent: 'Try again', data: { act: 'retry' } }));
     return box.replaceChildren(msg);
   }
   const shown = q ? list.filter(t => (t.name + ' ' + t.by).toLowerCase().includes(q)) : list;
@@ -296,16 +331,15 @@ function fill(col, i) {
 }
 function songRow(pid, t, twin) {
   const playing = now && now === t.uri;
-  const start = h('button', { className: 'play', tabIndex: -1, textContent: playing ? '♫' : '▶', data: { act: 'play' } });
-  start.setAttribute('aria-label', `Play ${t.name}`);
   const art = h('div', { className: 'art' });
   if (t.img) art.append(h('img', { src: t.img, alt: '', loading: 'lazy', draggable: false }));
   else art.style.background = tint(t.name);
-  const more = h('button', { className: 'more', textContent: '⋯', data: { act: 'send' } });
-  more.setAttribute('aria-label', `Send ${t.name} to a playlist`);
+  const acts = h('div', { className: 'acts' },
+    iconIn(h('button', { className: 'play', tabIndex: -1, data: { act: 'play' } }), 'play', `Play ${t.name}`),
+    iconIn(h('button', { data: { act: 'send' } }), 'more', `Send ${t.name} to a playlist`));
   const on = sel.pid === pid && sel.keys.has(t.key);
-  return h('div', { className: 'song' + (on ? ' sel' : '') + (twin ? ' twin' : '') + (t.fixed ? ' off' : '') + (playing ? ' now' : ''), draggable: !t.fixed, data: { key: t.key } },
-    start, art, h('div', { className: 'txt' }, h('b', { textContent: t.name, title: t.name }), h('span', { textContent: t.by })), h('time', { textContent: clock(t.ms) }), more);
+  return h('div', { className: 'song' + (on ? ' sel' : '') + (twin ? ' twin' : '') + (fresh.has(t.key) ? ' fresh' : '') + (t.fixed ? ' off' : '') + (playing ? ' now' : ''), draggable: !t.fixed, data: { key: t.key } },
+    art, h('div', { className: 'txt' }, h('b', { textContent: t.name, title: t.name }), h('span', { textContent: t.by })), h('time', { textContent: clock(t.ms) }), acts);
 }
 function select(pid, keys, anchor = keys[0]) { sel = { pid, keys: new Set(keys), anchor }; }
 const reveal = () => document.querySelector('.song.sel')?.scrollIntoView({ block: 'nearest' });
@@ -366,6 +400,10 @@ const at = el => { const row = el.closest('.song'), pid = el.closest('.col')?.da
 const trackBy = (pid, key) => tracks.get(pid)?.find(t => t.key === key);
 const visible = pid => [...document.querySelectorAll(`.col[data-id="${CSS.escape(pid)}"] .song`)].map(r => +r.dataset.key);
 
+$('board').addEventListener('dblclick', e => {
+  const { row, pid, key } = at(e.target);
+  if (row && !e.target.closest('button')) { select(pid, [key]); play(trackBy(pid, key)); }
+});
 $('board').addEventListener('click', e => {
   const { row, pid, key } = at(e.target), act = e.target.closest('[data-act]')?.dataset.act;
   if (act === 'close') { open = open.filter(x => x !== pid); if (sel.pid === pid) select(null, []); remember(); return render(); }
@@ -425,7 +463,10 @@ document.addEventListener('dragstart', e => {
   }
   drag = { pid, keys: new Set(sel.keys) };
   e.dataTransfer.effectAllowed = 'copyMove';
-  e.dataTransfer.setData('text/plain', trackBy(pid, key).name);
+  const t = trackBy(pid, key), n = drag.keys.size;
+  e.dataTransfer.setData('text/plain', t.name);
+  const ghost = h('div', { className: 'ghost' }, row.querySelector('.art').cloneNode(true), h('span', { textContent: n > 1 ? count(n) : t.name }));
+  document.body.append(ghost); e.dataTransfer.setDragImage(ghost, 20, 25); setTimeout(() => ghost.remove());
   requestAnimationFrame(() => { document.querySelectorAll('.song.sel').forEach(x => x.classList.add('drag')); if (drag) document.body.classList.add('dragging'); });
 });
 const isCopy = e => copyMode !== (e.ctrlKey || e.altKey);        // hold Ctrl (Option on Mac) to flip the mode
@@ -482,6 +523,7 @@ $('modeCopy').onclick = () => { copyMode = true; render(); };
 $('undo').onclick = undo;
 $('newPlaylist').onclick = createPlaylist;
 $('findPlaylist').oninput = render;
+$('findSong').oninput = () => { filter = $('findSong').value.trim().toLowerCase(); render(); };
 $('toggleList').onclick = () => $('toggleList').setAttribute('aria-expanded', $('library').classList.toggle('show'));
 $('signout').onclick = () => {
   if (pending) return toast('Still saving. Try again in a moment.');
