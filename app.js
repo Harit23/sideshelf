@@ -699,7 +699,8 @@ async function deletePlaylist(p, to) {
   const [target, source] = await Promise.all([fetchTracks(to), fetchTracks(p.id)]);
   const lost = missingFrom(target, source);
   if (lost) throw new Error(`Not deleted: ${count(lost)} ${lost === 1 ? "isn't" : "aren't"} in ${pl(to).name} yet.`);
-  await api('DELETE', libraryPath(p));
+  try { await api('DELETE', libraryPath(p)); }
+  catch (e) { console.warn(e); throw new Error(`Spotify didn't let Sideshelf delete it. Its songs are all in ${pl(to).name}, so you can delete it in Spotify.`); }
   const at = playlists.indexOf(p), column = open.indexOf(p.id), list = tracks.get(p.id);
   playlists = playlists.filter(x => x !== p); open = open.filter(id => id !== p.id); tracks.delete(p.id);
   if (sel.pid === p.id) select(null, []);
