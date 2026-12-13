@@ -1,5 +1,5 @@
 // Spotify sign-in (PKCE, no server, no secret) and Web API calls.
-const SCOPES = 'playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private';
+const SCOPES = 'playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private streaming user-read-email user-read-private user-modify-playback-state';
 const TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const KEY = 'sideshelf.token';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -7,6 +7,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const redirectUri = location.origin + location.pathname.replace(/index\.html$/, '');
 export const getClientId = () => window.SIDESHELF_CLIENT_ID || localStorage.getItem('sideshelf.client') || '';
 export const signedIn = () => !!localStorage.getItem(KEY);
+// People who connected before the full player existed need to agree once more.
+export const hasFullPlayer = () => (JSON.parse(localStorage.getItem(KEY) || '{}').scope || '').includes('streaming');
 export const signOut = () => localStorage.removeItem(KEY);
 export class AuthError extends Error {}
 
@@ -32,7 +34,7 @@ async function tokenRequest(params) {
   }
   const old = JSON.parse(localStorage.getItem(KEY) || '{}');
   localStorage.setItem(KEY, JSON.stringify({
-    access: data.access_token, refresh: data.refresh_token || old.refresh, expires: Date.now() + (data.expires_in - 60) * 1000,
+    access: data.access_token, refresh: data.refresh_token || old.refresh, scope: data.scope || old.scope, expires: Date.now() + (data.expires_in - 60) * 1000,
   }));
 }
 
@@ -50,7 +52,7 @@ export async function finishLogin() {
 }
 
 let refreshing;
-async function accessToken(force) {
+export async function accessToken(force) {
   const t = JSON.parse(localStorage.getItem(KEY) || 'null');
   if (!t) throw new AuthError('Connect Spotify to continue.');
   if (!force && t.expires > Date.now()) return t.access;
@@ -79,6 +81,7 @@ export async function api(method, path, body) {
       if (attempt < 3 && wait <= 30) { await sleep(wait * 1000); continue; }
       throw new Error('Spotify is asking us to slow down. Try again in a few minutes.');
     }
+    if (path.startsWith('/me/player') && (res.status === 403 || res.status === 404)) throw new Error("Spotify couldn't start that here. Reload the page and try again. Full songs need Premium.");
     if (res.status === 403) throw new Error("Spotify didn't allow that. The app's owner may need to add your account in Spotify's User Management.");
     if (res.status === 404) throw new Error("Spotify doesn't let apps open this playlist.");
     throw new Error(`Spotify couldn't do that (${res.status}${err.message ? ': ' + err.message : ''}).`);

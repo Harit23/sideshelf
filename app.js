@@ -1,5 +1,6 @@
-import * as spotify from './spotify.js';
-import { demoApi } from './demo.js';
+import * as spotify from './spotify.js?v=5';
+import { demoApi } from './demo.js?v=5';
+import * as player from './player.js?v=5';
 
 const $ = id => document.getElementById(id);
 const h = (tag, props = {}, ...kids) => {
@@ -166,7 +167,7 @@ async function transfer(from, keys, to, at, copy = copyMode) {
   if (sel.pid === from && removed.length) {           // line up the next song for quick sorting
     const list = tracks.get(from), next = list[Math.min(lastIndex + 1 - removed.filter(r => r.index <= lastIndex).length, list.length - 1)];
     select(from, next ? [next.key] : []);
-    if (now && uris.has(now) && next && !next.fixed && !demo) play(next);
+    if (now && uris.has(now) && next && !next.fixed && !player.state.paused) play(next);
   }
   const what = picked.length === 1 ? picked[0].name : count(picked.length);
   toast(!to ? `Removed ${what}.` : !addUris.length ? `Already in ${pl(to).name}, so removed from ${pl(from).name}.`
@@ -227,6 +228,21 @@ async function sendTo(target, from, keys, at, copy) {
   if (target !== null) await transfer(from, keys, target ?? null, at, copy);
 }
 
+/* ---------- is the chosen song in the other open playlists? ---------- */
+// The same song can have several Spotify addresses (single, album), so title + main artist counts too.
+const sameSong = (a, b) => (a.uri && a.uri === b.uri) || (!!a.by && a.name.toLowerCase() === b.name.toLowerCase() && a.by.split(', ')[0].toLowerCase() === b.by.split(', ')[0].toLowerCase());
+const chosen = () => (sel.keys.size === 1 && tracks.get(sel.pid)?.find(t => sel.keys.has(t.key))) || null;
+let lastChosen = null;
+function scrollToTwins() {
+  const t = chosen();
+  if (t?.key === lastChosen) return;
+  lastChosen = t?.key;
+  document.querySelectorAll('.songs').forEach(box => {
+    const row = box.querySelector('.song.twin');
+    if (row) box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
+  });
+}
+
 /* ---------- drawing ---------- */
 function render() {
   const find = $('findPlaylist').value.toLowerCase();
@@ -241,6 +257,7 @@ function render() {
   if (cols.length !== board.children.length || cols.some((c, i) => board.children[i] !== c)) board.replaceChildren(...cols);
   cols.forEach((c, i) => fill(c, i));
   board.scrollLeft = left;
+  scrollToTwins();
 }
 function playlistButton(p) {
   const n = open.indexOf(p.id) + 1;
@@ -256,7 +273,7 @@ function column(id) {
   filter.setAttribute('aria-label', `Find a song in ${p.name}`);
   filter.oninput = () => { filters.set(id, filter.value.toLowerCase()); render(); };
   return setCover(h('article', { className: `col c${p.color}`, data: { id, drop: id } },
-    h('header', {}, h('div', { className: 'cover' }), h('div', {}, h('span', { className: 'num' }), h('h2', { textContent: p.name, title: p.name }), h('p')), close),
+    h('header', {}, h('div', { className: 'cover' }), h('div', {}, h('span', { className: 'num' }), h('span', { className: 'here' }), h('h2', { textContent: p.name, title: p.name }), h('p')), close),
     filter, h('div', { className: 'songs' })), p);
 }
 function fill(col, i) {
@@ -264,17 +281,20 @@ function fill(col, i) {
   col.querySelector('.num').textContent = i + 1;
   col.querySelector('header p').textContent = count(p.total) + (p.writable ? '' : ` · by ${p.owner}, copy only`);
   if (!demo) col.querySelector('header p').append(' · ', h('a', { href: `https://open.spotify.com/playlist/${encodeURIComponent(id)}`, target: '_blank', rel: 'noopener', textContent: 'Open in Spotify' }));
-  const list = tracks.get(id), q = filters.get(id);
+  const list = tracks.get(id), q = filters.get(id), t = sel.pid !== id && chosen(), here = col.querySelector('.here');
+  const has = t && list?.some(x => sameSong(t, x));
+  here.textContent = !t || !list ? '' : has ? '✓ Has this song' : 'Not in here';
+  here.classList.toggle('yes', !!has);
   if (!list) {
     const msg = h('div', { className: 'msg' }, failed.get(id) || 'Loading songs…');
     if (failed.has(id)) msg.append(h('br'), h('button', { textContent: 'Try again', data: { act: 'retry' } }));
     return box.replaceChildren(msg);
   }
   const shown = q ? list.filter(t => (t.name + ' ' + t.by).toLowerCase().includes(q)) : list;
-  box.replaceChildren(...(shown.length ? shown.map(t => songRow(id, t)) : [h('div', { className: 'msg', textContent: q ? 'No songs match.' : 'Empty. Drop songs here.' })]));
+  box.replaceChildren(...(shown.length ? shown.map(x => songRow(id, x, has && sameSong(t, x))) : [h('div', { className: 'msg', textContent: q ? 'No songs match.' : 'Empty. Drop songs here.' })]));
   box.scrollTop = top;
 }
-function songRow(pid, t) {
+function songRow(pid, t, twin) {
   const playing = now && now === t.uri;
   const start = h('button', { className: 'play', tabIndex: -1, textContent: playing ? '♫' : '▶', data: { act: 'play' } });
   start.setAttribute('aria-label', `Play ${t.name}`);
@@ -284,27 +304,62 @@ function songRow(pid, t) {
   const more = h('button', { className: 'more', textContent: '⋯', data: { act: 'send' } });
   more.setAttribute('aria-label', `Send ${t.name} to a playlist`);
   const on = sel.pid === pid && sel.keys.has(t.key);
-  return h('div', { className: 'song' + (on ? ' sel' : '') + (t.fixed ? ' off' : '') + (playing ? ' now' : ''), draggable: !t.fixed, data: { key: t.key } },
+  return h('div', { className: 'song' + (on ? ' sel' : '') + (twin ? ' twin' : '') + (t.fixed ? ' off' : '') + (playing ? ' now' : ''), draggable: !t.fixed, data: { key: t.key } },
     start, art, h('div', { className: 'txt' }, h('b', { textContent: t.name, title: t.name }), h('span', { textContent: t.by })), h('time', { textContent: clock(t.ms) }), more);
 }
 function select(pid, keys, anchor = keys[0]) { sel = { pid, keys: new Set(keys), anchor }; }
 const reveal = () => document.querySelector('.song.sel')?.scrollIntoView({ block: 'nearest' });
 const remember = () => { if (!demo) localStorage.setItem('sideshelf.open', JSON.stringify(open)); };
 
-/* ---------- player (Spotify's own embed) ---------- */
-let embedApi, controller;
-window.onSpotifyIframeApiReady = a => { embedApi = a; };
+/* ---------- player bar ---------- */
+const PLAY = 'M4 2.2v11.6L13.500 8z', PAUSE = 'M3.500 2.500h3v11h-3zm6 0h3v11h-3z';
+let playing = null, seeking = false;                     // playing = id of the playlist the music comes from
 function play(t) {
-  if (t.fixed) return;
-  if (demo) return toast('The demo uses made-up songs. Connect Spotify to listen.');
-  if (!embedApi) return toast('The Spotify player is still loading. Try again in a moment.');
-  now = t.uri; $('playerNote').hidden = true; render();
-  if (controller) { controller.loadEntity(t.uri); return controller.play(); }
-  embedApi.createController($('player'), { uri: t.uri, width: '100%', height: 80 }, c => {
-    controller = c;
-    c.addListener('ready', () => c.play());
-  });
+  if (!t || t.fixed) return;
+  if (demo && !player.state.track) toast('The demo is silent. Connect Spotify to hear your songs.');
+  playing = sel.pid;
+  player.play(t, tracks.get(sel.pid));
 }
+function drawPlayer(before) {
+  const s = player.state, t = s.track;
+  $('dock').className = s.mode + (t ? '' : ' idle');
+  $('fullPlayer').hidden = s.mode !== 'embed' || spotify.hasFullPlayer();
+  if (t && t !== before) {
+    const link = /^spotify:(track|episode):(\w+)$/.exec(t.uri), name = $('nowName');
+    name.textContent = name.title = t.name;
+    link ? name.href = `https://open.spotify.com/${link[1]}/${link[2]}` : name.removeAttribute('href');
+    $('nowBy').textContent = $('nowBy').title = t.by;
+    $('nowArt').hidden = false;
+    $('nowArt').style.background = t.img ? '' : tint(t.name);
+    $('nowArt').replaceChildren(...(t.img ? [h('img', { src: t.img, alt: '' })] : []));
+    // When the music moves on by itself, the highlighted song follows it.
+    const same = chosen()?.uri === now && sel.pid === playing && tracks.get(playing)?.find(x => x.uri === t.uri);
+    now = t.uri;
+    if (same && same.uri !== before?.uri) select(playing, [same.key]);
+    render(); if (same) reveal();
+  }
+  $('toggle').querySelector('path').setAttribute('d', s.paused ? PLAY : PAUSE);
+  $('toggle').setAttribute('aria-label', s.paused ? 'Play' : 'Pause');
+  $('shuffle').setAttribute('aria-pressed', s.shuffle); $('repeat').setAttribute('aria-pressed', s.repeat);
+  ['shuffle', 'prev', 'toggle', 'next', 'repeat', 'seek'].forEach(id => { $(id).disabled = !t; });
+  $('volume').value = s.volume * 100; $('volume').style.setProperty('--p', s.volume * 100 + '%');
+  drawTime();
+}
+function drawTime() {
+  const { duration } = player.state, at = seeking ? $('seek').value / 1000 * duration : player.position();
+  if (!seeking) $('seek').value = duration ? at / duration * 1000 : 0;
+  $('seek').style.setProperty('--p', $('seek').value / 10 + '%');
+  $('seek').setAttribute('aria-valuetext', clock(at));
+  $('elapsed').textContent = clock(at); $('total').textContent = clock(duration);
+}
+setInterval(() => { if (!player.state.paused) drawTime(); }, 500);
+$('toggle').onclick = player.toggle; $('next').onclick = player.next; $('prev').onclick = player.previous; $('repeat').onclick = player.repeat;
+$('shuffle').onclick = () => player.shuffle(tracks.get(playing) || []);
+$('seek').oninput = () => { seeking = true; drawTime(); };
+$('seek').onchange = () => { seeking = false; player.seek($('seek').value / 1000 * player.state.duration); $('seek').blur(); };
+$('volume').oninput = () => { player.volume($('volume').value / 100); $('volume').style.setProperty('--p', $('volume').value + '%'); };
+$('volume').onchange = () => $('volume').blur();
+$('fullPlayer').onclick = () => spotify.beginLogin();
 
 /* ---------- mouse and keyboard ---------- */
 const at = el => { const row = el.closest('.song'), pid = el.closest('.col')?.dataset.id; return { row, pid, key: row && +row.dataset.key }; };
@@ -355,7 +410,7 @@ document.addEventListener('keydown', e => {
   if (!sel.keys.size) return;
   if (/^[1-9]$/.test(e.key) && open[e.key - 1] && open[e.key - 1] !== sel.pid) transfer(sel.pid, new Set(sel.keys), open[e.key - 1]);
   else if (e.key === 'Delete' || e.key === 'Backspace') transfer(sel.pid, new Set(sel.keys), null);
-  else if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); const t = trackBy(sel.pid, [...sel.keys][0]); now === t?.uri && controller ? controller.togglePlay() : t && play(t); }
+  else if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); const t = trackBy(sel.pid, [...sel.keys][0]); t && now === t.uri ? player.toggle() : play(t); }
 });
 
 /* ---------- drag and drop ---------- */
@@ -371,7 +426,7 @@ document.addEventListener('dragstart', e => {
   drag = { pid, keys: new Set(sel.keys) };
   e.dataTransfer.effectAllowed = 'copyMove';
   e.dataTransfer.setData('text/plain', trackBy(pid, key).name);
-  requestAnimationFrame(() => document.querySelectorAll('.song.sel').forEach(x => x.classList.add('drag')));
+  requestAnimationFrame(() => { document.querySelectorAll('.song.sel').forEach(x => x.classList.add('drag')); if (drag) document.body.classList.add('dragging'); });
 });
 const isCopy = e => copyMode !== (e.ctrlKey || e.altKey);        // hold Ctrl (Option on Mac) to flip the mode
 document.addEventListener('dragover', e => {
@@ -395,7 +450,7 @@ document.addEventListener('drop', e => {
   const copy = isCopy(e);
   endDrag(); sendTo(target, pid, keys, index, copy);
 });
-const endDrag = () => { drag = null; clearMarks(); document.querySelectorAll('.song.drag').forEach(x => x.classList.remove('drag')); };
+const endDrag = () => { drag = null; document.body.classList.remove('dragging'); clearMarks(); document.querySelectorAll('.song.drag').forEach(x => x.classList.remove('drag')); };
 document.addEventListener('dragend', endDrag);
 
 /* ---------- "send to" list: works on phones and without a mouse ---------- */
@@ -446,6 +501,7 @@ $('connect').onclick = () => {
 $('demo').onclick = () => { demo = true; start(); };
 addEventListener('beforeunload', e => { if (pending && !demo) e.preventDefault(); });
 
+let playerReady = false;
 const showError = t => { $('welcomeError').textContent = t; $('welcomeError').hidden = !t; };
 function showWelcome(error = '') { $('app').hidden = true; $('welcome').hidden = false; showError(error); }
 
@@ -463,7 +519,7 @@ async function start() {
   setStatus(demo ? 'Demo: nothing is saved' : `${playlists.length} playlists`);
   open.forEach(id => ensureLoaded(id));
   render();
-  if (!demo && !embedApi) document.body.append(h('script', { src: 'https://open.spotify.com/embed/iframe-api/v1', async: true }));
+  if (!playerReady) { playerReady = true; player.setup({ demo, onChange: drawPlayer, onWarn: toast }); }
 }
 
 $('redirect').textContent = spotify.redirectUri;
